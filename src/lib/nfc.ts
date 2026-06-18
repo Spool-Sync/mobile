@@ -1,0 +1,319 @@
+import NfcManager, { Ndef, NfcTech, TagEvent } from 'react-native-nfc-manager';
+import { decode, decodeMultiple } from 'cbor-x';
+
+/**
+ * ============================================================================
+ *  SpoolSync NFC module — UID FORMAT IS A LOCKED CONTRACT.
+ * ============================================================================
+ *
+ *  The SpoolSync backend looks spools up by `nfcTagId` via GET /spools/by-nfc/:id.
+ *  The server LOWERCASES the id, and the web/firmware writes the UID as the raw
+ *  tag identifier bytes formatted as LOWERCASE, COLON-SEPARATED hex:
+ *
+ *      bytes [0x04, 0xA3, 0x2F, 0x8B]  ->  "04:a3:2f:8b"
+ *
+ *  >>> WARNING <<<
+ *  The BYTE ORDER must match what the SpoolSync web app / firmware produced when
+ *  the tag was linked. If the order is reversed (some ISO15693 / NfcV stacks
+ *  expose the UID least-significant-byte first), the lookup silently 404s — the
+ *  spool simply "isn't found" with no error. If you observe consistent 404s on
+ *  tags you KNOW are linked, the most likely cause is byte-order: try reversing
+ *  the identifier bytes for ISO15693 tags. Confirm against a tag whose UID you
+ *  read in the web app before changing this.
+ * ============================================================================
+ */
+
+export interface NfcScanResult {
+  /** Lowercase, colon-separated hex UID — matches the SpoolSync nfcTagId contract. */
+  uid: string;
+  /** Parsed OpenPrintTag payload, if the tag carried one (for ingest prefill). */
+  openPrintTag?: OpenPrintTagData | null;
+  /** Raw tag event for callers needing low-level access. */
+  raw: TagEvent;
+}
+
+/**
+ * Format raw identifier bytes as lowercase colon-separated hex.
+ * e.g. [0x04, 0xA3, 0x2F, 0x8B] -> "04:a3:2f:8b"
+ */
+export function formatUid(bytes: number[] | Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => (b & 0xff).toString(16).padStart(2, '0'))
+    .join(':')
+    .toLowerCase();
+}
+
+/**
+ * Reverse the byte order of a colon-separated hex UID, keeping the same
+ * lowercase colon-hex formatting. e.g. "04:a3:2f:8b" -> "8b:2f:a3:04".
+ *
+ * Used as a defensive fallback for ISO15693 / NfcV tags, whose stacks may
+ * report the identifier least-significant-byte first (see the byte-order
+ * warning above): if the forward lookup 404s we retry once with this ordering.
+ */
+export function reverseUid(uid: string): string {
+  return uid.split(':').reverse().join(':');
+}
+
+/** Whether the device supports NFC at all. */
+export async function isNfcSupported(): Promise<boolean> {
+  try {
+    return await NfcManager.isSupported();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether NFC is currently enabled (Android); iOS reports true when supported. */
+export async function isNfcEnabled(): Promise<boolean> {
+  try {
+    return await NfcManager.isEnabled();
+  } catch {
+    return false;
+  }
+}
+
+let nfcStarted = false;
+
+/** Lazily start the NFC manager once per app session. */
+async function ensureStarted(): Promise<void> {
+  if (nfcStarted) return;
+  await NfcManager.start();
+  nfcStarted = true;
+}
+
+/**
+ * Start a tag session, read one tag, and return its UID + any OpenPrintTag data.
+ * Always cancels the technology request, even on error.
+ */
+export async function scanTag(): Promise<NfcScanResult> {
+  await ensureStarted();
+  try {
+    // Ndef tech covers the common NTAG/OpenPrintTag case and still exposes the UID.
+    await NfcManager.requestTechnology(NfcTech.Ndef);
+
+    const tag = await NfcManager.getTag();
+    if (!tag) {
+      throw new Error('No NFC tag detected');
+    }
+
+    const idBytes = tagIdBytes(tag);
+    if (!idBytes) {
+      throw new Error('NFC tag has no readable identifier');
+    }
+    const uid = formatUid(idBytes);
+
+    const openPrintTag = extractOpenPrintTag(tag);
+
+    return { uid, openPrintTag, raw: tag };
+  } finally {
+    // Best-effort cleanup; ignore errors from an already-closed session.
+    NfcManager.cancelTechnologyRequest().catch(() => undefined);
+  }
+}
+
+/** Cancel an in-flight scan (e.g. user backs out of the scan screen). */
+export async function cancelScan(): Promise<void> {
+  try {
+    await NfcManager.cancelTechnologyRequest();
+  } catch {
+    // no-op
+  }
+}
+
+/**
+ * Extract the raw identifier bytes from a TagEvent.
+ * `tag.id` is typically a hex string (no separators). Some stacks provide a byte
+ * array; we handle both. See the byte-order warning at the top of this file.
+ */
+function tagIdBytes(tag: TagEvent): number[] | null {
+  const id = (tag as { id?: unknown }).id;
+
+  if (typeof id === 'string' && id.length > 0) {
+    return hexStringToBytes(id);
+  }
+  if (Array.isArray(id)) {
+    return id.map((b) => Number(b) & 0xff);
+  }
+  return null;
+}
+
+/** Convert a contiguous hex string ("04A32F8B") to a byte array. */
+function hexStringToBytes(hex: string): number[] {
+  const clean = hex.replace(/[^0-9a-fA-F]/g, '');
+  const bytes: number[] = [];
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    bytes.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  return bytes;
+}
+
+// ============================================================================
+//  OpenPrintTag CBOR parser
+//  Ported from frontend/src/utils/openPrintTag.js — keep field map in sync.
+// ============================================================================
+
+export const OPEN_PRINT_TAG_MIME = 'application/vnd.openprinttag';
+
+// material_type enum key -> abbreviation (from OpenPrintTag spec, main key 9).
+const MATERIAL_TYPES: Record<number, string> = {
+  0: 'PLA', 1: 'PETG', 2: 'TPU', 3: 'ABS', 4: 'ASA', 5: 'PC',
+  6: 'PCTG', 7: 'PP', 8: 'PA6', 9: 'PA11', 10: 'PA12', 11: 'PA66',
+  12: 'CPE', 13: 'TPE', 14: 'HIPS', 15: 'PHA', 16: 'PET', 17: 'PEI',
+  18: 'PBT', 19: 'PVB', 20: 'PVA', 21: 'PEKK', 22: 'PEEK', 23: 'BVOH',
+  24: 'TPC', 25: 'PPS', 26: 'PPSU', 27: 'PVC', 28: 'PEBA', 29: 'PVDF',
+  30: 'PPA', 31: 'PCL', 32: 'PES', 33: 'PMMA', 34: 'POM', 35: 'PPE',
+  36: 'PS', 37: 'PSU', 38: 'TPI', 39: 'SBS', 40: 'OBC', 41: 'EVA',
+};
+
+/**
+ * Normalized OpenPrintTag payload for ingest prefill.
+ * Field names align with the prompt's required ingest shape.
+ */
+export interface OpenPrintTagData {
+  materialType: string | null;
+  materialName: string | null;
+  brand: string | null;
+  fullWeight_g: number | null;
+  spoolWeight_g: number | null;
+  colorHex: string | null;
+  density: number | null;
+  diameter: number;
+  nozzleMin: number | null;
+  nozzleMax: number | null;
+  bedMin: number | null;
+  bedMax: number | null;
+  consumed_g: number;
+}
+
+type CborMap = Map<unknown, unknown> | Record<string | number, unknown>;
+
+/** Get a field from a decoded CBOR map (plain object or Map). */
+function get(map: CborMap | null | undefined, key: number): unknown {
+  if (!map) return undefined;
+  if (map instanceof Map) return map.get(key);
+  return (map as Record<number, unknown>)[key];
+}
+
+/** Convert 3-4 RGBA bytes to '#rrggbb' hex string. */
+function bytesToHex(bytes: ArrayLike<number> | null | undefined): string | null {
+  if (!bytes || bytes.length < 3) return null;
+  return (
+    '#' +
+    Array.from({ length: 3 }, (_, i) => (bytes[i] & 0xff).toString(16).padStart(2, '0')).join('')
+  );
+}
+
+function asNumber(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function asString(v: unknown): string | null {
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+function extractFields(main: CborMap, aux: CborMap | null): OpenPrintTagData {
+  const brand = asString(get(main, 11)); // brand_name
+  const materialName = asString(get(main, 10)); // material_name
+  const matTypeKey = asNumber(get(main, 9)); // material_type enum
+  const materialType = matTypeKey != null ? (MATERIAL_TYPES[matTypeKey] ?? null) : null;
+
+  const colorBytes = get(main, 19) as ArrayLike<number> | undefined; // primary_color RGB(A)
+  const colorHex = bytesToHex(colorBytes);
+
+  const nominalWeight = asNumber(get(main, 16)); // nominal_full_wt
+  const actualWeight = asNumber(get(main, 17)); // actual_full_wt
+  const spoolWeight_g = asNumber(get(main, 18)); // empty_container_wt
+
+  const nozzleMin = asNumber(get(main, 34));
+  const nozzleMax = asNumber(get(main, 35));
+  const bedMin = asNumber(get(main, 37));
+  const bedMax = asNumber(get(main, 38));
+  const diameter = asNumber(get(main, 30)) ?? 1.75; // default 1.75mm
+  const density = asNumber(get(main, 29));
+
+  const fullWeight_g = actualWeight ?? nominalWeight;
+  const consumed_g = asNumber(get(aux, 0)) ?? 0; // aux key 0 = consumed_weight
+
+  return {
+    materialType,
+    materialName,
+    brand,
+    fullWeight_g,
+    spoolWeight_g,
+    colorHex,
+    density,
+    diameter,
+    nozzleMin,
+    nozzleMax,
+    bedMin,
+    bedMax,
+    consumed_g,
+  };
+}
+
+/**
+ * Decode an OpenPrintTag payload (raw NDEF record bytes) into normalized fields.
+ * Returns null on any failure. Mirrors the offset logic from the web util:
+ * meta key 0 = main_region_offset, key 2 = aux_region_offset.
+ */
+export function parseOpenPrintTagPayload(data: Uint8Array | number[]): OpenPrintTagData | null {
+  try {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+
+    const meta = decode(bytes) as CborMap;
+
+    let main: CborMap | null = null;
+    let aux: CborMap | null = null;
+
+    const mainOffset = get(meta, 0); // main_region_offset (absolute, from payload start)
+    const auxOffset = get(meta, 2); // aux_region_offset
+
+    if (typeof mainOffset === 'number') {
+      main = decode(bytes.slice(mainOffset)) as CborMap;
+      if (typeof auxOffset === 'number') {
+        aux = decode(bytes.slice(auxOffset)) as CborMap;
+      }
+    } else {
+      // No explicit offsets: sections packed consecutively -> [meta, main, aux?]
+      const items = decodeMultiple(bytes) as CborMap[];
+      if (items && items.length >= 2) {
+        main = items[1];
+        aux = items[2] ?? null;
+      }
+    }
+
+    if (!main) return null;
+    return extractFields(main, aux);
+  } catch (err) {
+    console.error('[OpenPrintTag] parse error:', err);
+    return null;
+  }
+}
+
+/** Look for an OpenPrintTag MIME record on a scanned tag and parse it. */
+function extractOpenPrintTag(tag: TagEvent): OpenPrintTagData | null {
+  const records = (tag as { ndefMessage?: { type?: number[]; payload?: number[] }[] }).ndefMessage;
+  if (!records || records.length === 0) return null;
+
+  for (const record of records) {
+    if (!record.type || !record.payload) continue;
+    const mimeType = bytesToString(record.type);
+    if (mimeType === OPEN_PRINT_TAG_MIME) {
+      // Strip NDEF MIME record framing if present; payload here is the raw record data.
+      const parsed = parseOpenPrintTagPayload(record.payload);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
+/** Decode a UTF-8 byte array (NDEF record type) to a string. */
+function bytesToString(bytes: number[]): string {
+  try {
+    // Ndef.util.bytesToString is provided by react-native-nfc-manager.
+    return Ndef.util.bytesToString(bytes);
+  } catch {
+    return String.fromCharCode(...bytes);
+  }
+}

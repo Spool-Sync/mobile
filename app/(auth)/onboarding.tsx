@@ -1,0 +1,94 @@
+// First-run host setup: collect the self-hosted SpoolSync server URL, validate
+// and normalize it, persist via auth.setHost(), then route to login.
+import { useRouter } from 'expo-router';
+import React, { useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { Button, HelperText, Text, TextInput } from 'react-native-paper';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useAuth } from '@/auth/AuthContext';
+import { authErrorMessage } from '@/components/auth/errorMessage';
+import { validateHost } from '@/components/auth/validateHost';
+
+export default function OnboardingScreen() {
+  const { setHost } = useAuth();
+  const router = useRouter();
+
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const onSubmit = async () => {
+    const { value: normalized, error: validationError } = validateHost(value);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      // No connectivity-check hook exists in the shared API layer, so we persist
+      // the host here; login will surface an unreachable/wrong-host error.
+      await setHost(normalized);
+      router.replace('/(auth)/login');
+    } catch (e) {
+      setError(authErrorMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24, gap: 16 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text variant="headlineMedium">Connect to SpoolSync</Text>
+          <Text variant="bodyMedium">
+            SpoolSync is self-hosted. Enter the address of your own server — for
+            example <Text style={{ fontWeight: '600' }}>https://my.spoolsync.example</Text>.
+          </Text>
+
+          <View>
+            <TextInput
+              label="Server URL"
+              mode="outlined"
+              placeholder="https://my.spoolsync.example"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="url"
+              keyboardType="url"
+              returnKeyType="go"
+              value={value}
+              error={!!error}
+              disabled={submitting}
+              onChangeText={(text) => {
+                setValue(text);
+                if (error) setError(null);
+              }}
+              onSubmitEditing={onSubmit}
+            />
+            <HelperText type={error ? 'error' : 'info'} visible>
+              {error ?? 'Include http:// or https://. We assume https:// if omitted.'}
+            </HelperText>
+          </View>
+
+          <Button
+            mode="contained"
+            loading={submitting}
+            disabled={submitting || !value.trim()}
+            onPress={onSubmit}
+          >
+            Continue
+          </Button>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
