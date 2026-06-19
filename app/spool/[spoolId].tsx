@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import {
@@ -180,6 +180,7 @@ export default function SpoolDetailScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
+      <Stack.Screen options={{ title: spoolTitle(spool) }} />
       <ScrollView contentContainerStyle={styles.content}>
         {/* Header */}
         <Card mode="elevated">

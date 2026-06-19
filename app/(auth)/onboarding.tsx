@@ -11,10 +11,12 @@ import { authErrorMessage } from '@/components/auth/errorMessage';
 import { validateHost } from '@/components/auth/validateHost';
 
 export default function OnboardingScreen() {
-  const { setHost } = useAuth();
+  const { setHost, host } = useAuth();
   const router = useRouter();
 
-  const [value, setValue] = useState('');
+  // Pre-fill with the previously saved host (e.g. when arriving here via
+  // "Change server host"); the host is persisted across launches in SecureStore.
+  const [value, setValue] = useState(host);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 

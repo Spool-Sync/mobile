@@ -3,7 +3,7 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Alert, useColorScheme, View } from 'react-native';
+import { Alert, View } from 'react-native';
 import {
   ActivityIndicator,
   Badge,
@@ -11,7 +11,7 @@ import {
   Divider,
   HelperText,
   List,
-  Switch,
+  SegmentedButtons,
   Text,
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,11 +20,13 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { useMe } from '@/api/hooks';
 import { useAuth } from '@/auth/AuthContext';
 import { authErrorMessage } from '@/components/auth/errorMessage';
+import { useThemeMode } from '@/theme-mode';
+import type { ThemeMode } from '@/lib/config';
 
 export default function SettingsScreen() {
   const { user: authUser, host, token, signOut } = useAuth();
   const router = useRouter();
-  const scheme = useColorScheme();
+  const { mode, setMode } = useThemeMode();
 
   // Only fetch /users/me when we actually have a session.
   const { data: me, isLoading, isError, error, refetch } = useMe(!!token);
@@ -33,7 +35,6 @@ export default function SettingsScreen() {
 
   // Prefer freshly-fetched user, fall back to the bootstrap user from auth.
   const user = me ?? authUser;
-  const isDark = scheme === 'dark';
 
   const onSignOut = async () => {
     setSigningOut(true);
@@ -119,16 +120,21 @@ export default function SettingsScreen() {
         {/* ---- Appearance ---- */}
         <List.Section>
           <List.Subheader>Appearance</List.Subheader>
-          <List.Item
-            title="Dark mode"
-            description={isDark ? 'On' : 'Off'}
-            left={(props) => (
-              <List.Icon {...props} icon={isDark ? 'weather-night' : 'white-balance-sunny'} />
-            )}
-            right={() => <Switch value={isDark} disabled />}
-          />
+          <View style={{ paddingHorizontal: 16, paddingTop: 4 }}>
+            <SegmentedButtons
+              value={mode}
+              onValueChange={(v) => setMode(v as ThemeMode)}
+              buttons={[
+                { value: 'system', label: 'System', icon: 'cellphone' },
+                { value: 'light', label: 'Light', icon: 'white-balance-sunny' },
+                { value: 'dark', label: 'Dark', icon: 'weather-night' },
+              ]}
+            />
+          </View>
           <HelperText type="info" visible style={{ paddingHorizontal: 16 }}>
-            The app follows your device&apos;s system theme.
+            {mode === 'system'
+              ? "Following your device's system theme."
+              : `Always ${mode}.`}
           </HelperText>
         </List.Section>
 
@@ -144,7 +150,7 @@ export default function SettingsScreen() {
           />
           <List.Item
             title="NFC scanning"
-            description="Tap a spool's NFC tag from the Scan tab to look it up. Tags use lowercase, colon-separated hex UIDs (e.g. 04:a3:2f:8b)."
+            description="Tap the scan button in the Spools search bar to read a spool's NFC tag. Tags use lowercase, colon-separated hex UIDs (e.g. 04:a3:2f:8b)."
             descriptionNumberOfLines={4}
             left={(props) => <List.Icon {...props} icon="nfc" />}
           />

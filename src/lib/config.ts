@@ -4,9 +4,24 @@ import * as SecureStore from 'expo-secure-store';
 // There is NO default host — an empty host means onboarding is required.
 
 const HOST_KEY = 'spoolsync.config.host';
+const THEME_MODE_KEY = 'spoolsync.config.themeMode';
 
 /** API version path appended to the user-provided host. */
 export const API_PATH = '/api/v1';
+
+/** User's theme preference: follow the OS, or force light/dark. */
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+/** Read the saved theme preference, defaulting to "system". */
+export async function getThemeMode(): Promise<ThemeMode> {
+  const v = await SecureStore.getItemAsync(THEME_MODE_KEY);
+  return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
+}
+
+/** Persist the theme preference. */
+export async function setThemeMode(mode: ThemeMode): Promise<void> {
+  await SecureStore.setItemAsync(THEME_MODE_KEY, mode);
+}
 
 /** Read the stored host origin (e.g. "https://spools.example.com"), or "" if unset. */
 export async function getHost(): Promise<string> {

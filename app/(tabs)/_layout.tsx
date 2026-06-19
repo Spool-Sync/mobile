@@ -2,9 +2,30 @@ import { Tabs } from 'expo-router';
 import React from 'react';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 
+import { useAppTheme } from '@/theme';
+
 export default function TabsLayout() {
+  const { colors } = useAppTheme();
   return (
-    <Tabs screenOptions={{ headerShown: true }}>
+    <Tabs
+      screenOptions={{
+        headerShown: true,
+        // Match the Paper theme — React Navigation's Tabs don't inherit it.
+        headerStyle: { backgroundColor: colors.surface },
+        headerTintColor: colors.onSurface,
+        headerTitleStyle: { color: colors.onSurface },
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.outlineVariant },
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.onSurfaceVariant,
+      }}
+    >
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color, size }) => <Icon name="home-outline" color={color} size={size} />,
+        }}
+      />
       <Tabs.Screen
         name="spools"
         options={{
@@ -13,26 +34,24 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="scan"
+        name="printers"
         options={{
-          title: 'Scan',
-          tabBarIcon: ({ color, size }) => <Icon name="nfc" color={color} size={size} />,
+          title: 'Printers',
+          tabBarIcon: ({ color, size }) => <Icon name="printer-3d" color={color} size={size} />,
         }}
       />
       <Tabs.Screen
-        name="inventory"
+        name="storage"
         options={{
-          title: 'Inventory',
-          tabBarIcon: ({ color, size }) => (
-            <Icon name="package-variant-closed" color={color} size={size} />
-          ),
+          title: 'Storage',
+          tabBarIcon: ({ color, size }) => <Icon name="archive-outline" color={color} size={size} />,
         }}
       />
       <Tabs.Screen
-        name="settings"
+        name="more"
         options={{
-          title: 'Settings',
-          tabBarIcon: ({ color, size }) => <Icon name="cog" color={color} size={size} />,
+          title: 'More',
+          tabBarIcon: ({ color, size }) => <Icon name="menu" color={color} size={size} />,
         }}
       />
     </Tabs>

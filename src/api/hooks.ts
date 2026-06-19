@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -49,6 +50,24 @@ export function useRegister(): UseMutationResult<User, ApiError, RegisterRequest
   return useMutation({
     mutationFn: async (body) => {
       const { data } = await apiClient.post<User>('/users/register', body);
+      return data;
+    },
+  });
+}
+
+/**
+ * Whether the configured server has SSO/OIDC enabled. Public (no token needed);
+ * gated on `host` so it only runs once onboarding has set a server. Mirrors the
+ * web's GET /auth/oidc-status. Failures are treated as "SSO unavailable".
+ */
+export function useOidcStatus(host: string): UseQueryResult<{ enabled: boolean }, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.auth.oidcStatus(host),
+    enabled: !!host,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ enabled: boolean }>('/auth/oidc-status');
       return data;
     },
   });
@@ -109,6 +128,9 @@ export function useUpdatePreferences(): UseMutationResult<
 export function useSpools(params?: SpoolListParams): UseQueryResult<SpoolListResponse, ApiError> {
   return useQuery({
     queryKey: queryKeys.spools.list(params),
+    // Keep showing the current page while a larger page loads, so the list
+    // doesn't empty + remount (which resets scroll to the top) on "load more".
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data } = await apiClient.get<SpoolListResponse>('/spools', { params });
       return data;
@@ -368,6 +390,70 @@ export function useStorageLocations(): UseQueryResult<StorageLocation[], ApiErro
     queryFn: async () => {
       const { data } = await apiClient.get<StorageLocation[]>('/storage-locations');
       return data;
+    },
+  });
+}
+
+// ---- Spool assignment (printer tool / storage section) -------------------
+
+/** Assign a spool to a printer tool slot (spool holder). */
+export function useAssignSpoolToHolder(): UseMutationResult<
+  Printer,
+  ApiError,
+  { spoolHolderId: string; spoolId: string; force?: boolean }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ spoolHolderId, spoolId, force }) => {
+      const { data } = await apiClient.put<Printer>(
+        `/printers/holders/${spoolHolderId}/assign-spool`,
+        { spoolId, force },
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.printers() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+/** Place a spool directly into a storage location (no specific zone). */
+export function useLinkSpoolToLocation(): UseMutationResult<
+  StorageLocation,
+  ApiError,
+  { storageLocationId: string; spoolId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ storageLocationId, spoolId }) => {
+      const { data } = await apiClient.post<StorageLocation>(
+        `/storage-locations/${storageLocationId}/link-spool`,
+        { spoolId },
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+/** Place a spool into a specific section (zone) of a storage location. */
+export function useAssignSpoolToZone(): UseMutationResult<
+  void,
+  ApiError,
+  { zoneId: string; spoolId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ zoneId, spoolId }) => {
+      await apiClient.post(`/storage-locations/zones/${zoneId}/assign-spool`, { spoolId });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+      invalidateSpools(qc);
     },
   });
 }

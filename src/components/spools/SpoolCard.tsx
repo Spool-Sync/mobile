@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Card, Icon, ProgressBar, Text, useTheme } from 'react-native-paper';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
+import { Card, Icon, Text } from 'react-native-paper';
 
 import type { Spool } from '@/types';
+import { useAppTheme } from '@/theme';
 
-import { ColorSwatch } from './ColorSwatch';
-import { OrderStatusChip } from './OrderStatusChip';
-import { formatGrams, remainingFraction, spoolTitle } from './spoolHelpers';
+import { SpoolAssignSheet, type AssignMode } from './SpoolAssignSheet';
+import { formatGrams, remainingFraction, safeColorHex, spoolTitle } from './spoolHelpers';
 
 interface SpoolCardProps {
   spool: Spool;
@@ -14,68 +16,85 @@ interface SpoolCardProps {
 }
 
 /**
- * A list row card for a spool: brand/name/material, color swatch, weight with
- * progress bar, order-status chip, and an NFC-linked indicator.
+ * Spool list row, styled to match the web app: square color swatch, filament
+ * name + "brand · material", remaining weight, and a filament-colored progress
+ * line along the bottom. Long-press then drag up (printer) / down (storage) to
+ * assign the spool.
  */
 function SpoolCardComponent({ spool, onPress }: SpoolCardProps) {
-  const theme = useTheme();
+  const theme = useAppTheme();
   const ft = spool.filamentType;
-  const title = spoolTitle(spool);
   const frac = remainingFraction(spool);
-  const isSpent = spool.status === 'SPENT';
   const isLinked = !!spool.nfcTagId;
+  const isSpent = spool.status === 'SPENT';
+  const swatchColor = safeColorHex(ft?.colorHex);
 
-  const subtitleParts = [ft?.material, ft?.color].filter(Boolean) as string[];
-  const subtitle = subtitleParts.join(' · ');
+  const title = ft?.name || ft?.material || spoolTitle(spool);
+  const subtitle = [ft?.brand, ft?.material].filter(Boolean).join(' · ');
+
+  const [assignMode, setAssignMode] = useState<AssignMode>(null);
+
+  // Long-press, then drag up = printer tool, drag down = storage section.
+  const drag = Gesture.Pan()
+    .activateAfterLongPress(300)
+    .onEnd((e) => {
+      if (e.translationY < -40) runOnJS(setAssignMode)('printer');
+      else if (e.translationY > 40) runOnJS(setAssignMode)('storage');
+    });
 
   return (
-    <Card mode="elevated" style={styles.card} onPress={onPress}>
-      <Card.Content>
-        <View style={styles.headerRow}>
-          <ColorSwatch colorHex={ft?.colorHex} size={36} />
-          <View style={styles.titleBlock}>
-            <Text variant="titleMedium" numberOfLines={1}>
-              {title}
-            </Text>
-            {subtitle ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} numberOfLines={1}>
-                {subtitle}
+    <>
+      <GestureDetector gesture={drag}>
+        <Card mode="elevated" style={styles.card} onPress={onPress}>
+          <View style={styles.row}>
+            <View
+              style={[
+                styles.swatch,
+                { backgroundColor: swatchColor, borderColor: theme.colors.outlineVariant },
+              ]}
+            />
+            <View style={styles.body}>
+              <Text variant="titleMedium" numberOfLines={1} style={styles.title}>
+                {title}
               </Text>
-            ) : null}
+              {subtitle ? (
+                <Text
+                  variant="bodySmall"
+                  numberOfLines={1}
+                  style={{ color: theme.colors.onSurfaceVariant }}
+                >
+                  {subtitle}
+                </Text>
+              ) : null}
+              <Text
+                variant="bodySmall"
+                style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}
+              >
+                {isSpent ? 'Spent' : `${formatGrams(spool.currentWeight_g)} remaining`}
+              </Text>
+            </View>
+            {isLinked ? <Icon source="nfc" size={20} color={theme.colors.primary} /> : null}
           </View>
-          {isLinked ? (
-            <Icon source="nfc" size={20} color={theme.colors.primary} />
-          ) : null}
-        </View>
 
-        <View style={styles.weightRow}>
-          <Text variant="bodyMedium">
-            {formatGrams(spool.currentWeight_g)} / {formatGrams(spool.initialWeight_g)}
-          </Text>
           {frac != null ? (
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              {Math.round(frac * 100)}%
-            </Text>
+            <View style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]}>
+              <View
+                style={[
+                  styles.fill,
+                  { width: `${Math.round(frac * 100)}%`, backgroundColor: swatchColor },
+                ]}
+              />
+            </View>
           ) : null}
-        </View>
-        {frac != null ? (
-          <ProgressBar
-            progress={frac}
-            color={isSpent ? theme.colors.error : theme.colors.primary}
-            style={styles.progress}
-          />
-        ) : null}
+        </Card>
+      </GestureDetector>
 
-        <View style={styles.footerRow}>
-          <OrderStatusChip status={spool.orderStatus} compact />
-          {isSpent ? (
-            <Text variant="labelSmall" style={{ color: theme.colors.error }}>
-              SPENT
-            </Text>
-          ) : null}
-        </View>
-      </Card.Content>
-    </Card>
+      <SpoolAssignSheet
+        spoolId={spool.spoolId}
+        mode={assignMode}
+        onDismiss={() => setAssignMode(null)}
+      />
+    </>
   );
 }
 
@@ -83,31 +102,32 @@ const styles = StyleSheet.create({
   card: {
     marginHorizontal: 16,
     marginVertical: 6,
+    overflow: 'hidden',
   },
-  headerRow: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
+    padding: 14,
   },
-  titleBlock: {
+  swatch: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  body: {
     flex: 1,
   },
-  weightRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 12,
+  title: {
+    fontWeight: '700',
   },
-  progress: {
-    height: 6,
-    borderRadius: 3,
-    marginTop: 6,
+  track: {
+    height: 4,
+    width: '100%',
   },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 12,
+  fill: {
+    height: '100%',
   },
 });
 

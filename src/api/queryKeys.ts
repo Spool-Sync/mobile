@@ -8,6 +8,11 @@ export const queryKeys = {
   me: () => ['me'] as const,
   preferences: () => ['preferences'] as const,
 
+  auth: {
+    // Keyed by host so switching servers re-checks SSO availability.
+    oidcStatus: (host: string) => ['auth', 'oidc-status', host] as const,
+  },
+
   spools: {
     all: () => ['spools'] as const,
     list: (params?: SpoolListParams) => ['spools', 'list', params ?? {}] as const,

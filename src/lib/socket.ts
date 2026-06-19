@@ -1,0 +1,81 @@
+import { io, type Socket } from 'socket.io-client';
+
+import { queryKeys } from '@/api/queryKeys';
+import { queryClient } from '@/lib/queryClient';
+
+// Real-time updates: connect to the SpoolSync socket.io server and invalidate the
+// matching react-query caches when the backend broadcasts a change. The main
+// namespace has no auth middleware (it broadcasts to all clients), so we just
+// connect to the host origin — the same events the web app listens for.
+
+let socket: Socket | null = null;
+let currentHost = '';
+
+// Each event maps to the query keys that should refetch when it fires.
+const SPOOL_EVENTS = [
+  'spool:created',
+  'spool:updated',
+  'spool:update',
+  'spool:deleted',
+  'spool:spent',
+  'inventory:low_stock_alert',
+];
+const PRINTER_EVENTS = [
+  'printer:created',
+  'printer:updated',
+  'printer:deleted',
+  'printer:status_update',
+  'printer:job_update',
+  'printer:spool_loaded',
+  'printer:spool_unloaded',
+  'printer:info_updated',
+  'printer:files_updated',
+  'holder:created',
+  'holder:updated',
+  'holder:deleted',
+];
+const STORAGE_EVENTS = [
+  'storageLocation:created',
+  'storageLocation:updated',
+  'storageLocation:deleted',
+];
+const FILAMENT_EVENTS = ['filamentType:created', 'filamentType:updated', 'filamentType:deleted'];
+
+function invalidate(keys: readonly (readonly unknown[])[]) {
+  for (const key of keys) {
+    queryClient.invalidateQueries({ queryKey: key });
+  }
+}
+
+/** Connect (or reconnect) to the given host's socket and wire event handlers. */
+export function connectSocket(host: string): void {
+  if (!host) return;
+  if (socket && currentHost === host) return; // already connected to this host
+  disconnectSocket();
+
+  currentHost = host;
+  socket = io(host, { transports: ['websocket'], forceNew: true });
+
+  const spoolKeys = [queryKeys.spools.all()];
+  SPOOL_EVENTS.forEach((e) => socket!.on(e, () => invalidate(spoolKeys)));
+  // Printer/holder changes also move spools between tools, so refresh spools too.
+  PRINTER_EVENTS.forEach((e) =>
+    socket!.on(e, () => invalidate([queryKeys.printers(), queryKeys.spools.all()])),
+  );
+  STORAGE_EVENTS.forEach((e) =>
+    socket!.on(e, () => invalidate([queryKeys.storageLocations(), queryKeys.spools.all()])),
+  );
+  FILAMENT_EVENTS.forEach((e) =>
+    socket!.on(e, () => invalidate([queryKeys.filamentTypes(), queryKeys.spools.all()])),
+  );
+}
+
+/** Tear down the socket connection (on logout / host change). */
+export function disconnectSocket(): void {
+  if (socket) {
+    socket.removeAllListeners();
+    socket.disconnect();
+    socket = null;
+  }
+  currentHost = '';
+}

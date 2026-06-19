@@ -134,9 +134,9 @@ export default function IngestScreen(): React.ReactElement {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    // Top inset comes from the navigation header, so exclude the 'top' edge here.
+    <SafeAreaView style={styles.safe} edges={['left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text variant="headlineSmall">Add or link a spool</Text>
 
         <Card mode="contained" style={styles.tagCard}>
           <Card.Content>

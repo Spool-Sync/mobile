@@ -10,6 +10,7 @@ import React, {
 import apiClient, { setUnauthorizedHandler } from '@/lib/apiClient';
 import { getHost as readHost, setHost as writeHost } from '@/lib/config';
 import { deleteToken, getToken, setToken } from '@/lib/secureStore';
+import { connectSocket, disconnectSocket } from '@/lib/socket';
 import type { LoginResponse, User } from '@/types';
 
 interface AuthContextValue {
@@ -20,6 +21,8 @@ interface AuthContextValue {
   /** True while bootstrapping or performing an auth request. */
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Complete an SSO/OIDC sign-in given a server-issued app token. */
+  signInWithToken: (token: string) => Promise<void>;
   signOut: () => Promise<void>;
   setHost: (host: string) => Promise<void>;
 }
@@ -43,6 +46,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTokenState(null);
     setUser(null);
   }, []);
+
+  // Keep a real-time socket connected whenever we have an authenticated session,
+  // so spool/printer/storage changes from other clients refresh our caches live.
+  useEffect(() => {
+    if (host && token) {
+      connectSocket(host);
+      return () => disconnectSocket();
+    }
+    disconnectSocket();
+    return undefined;
+  }, [host, token]);
 
   // Register a 401 handler so apiClient can force logout on expiry.
   useEffect(() => {
@@ -97,6 +111,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const signInWithToken = useCallback(async (newToken: string) => {
+    setIsLoading(true);
+    try {
+      await setToken(newToken);
+      setTokenState(newToken);
+      const { data } = await apiClient.get<User>('/users/me');
+      setUser(data);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const setHost = useCallback(async (next: string) => {
     await writeHost(next);
     const normalized = await readHost();
@@ -104,8 +130,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, token, host, isLoading, signIn, signOut, setHost }),
-    [user, token, host, isLoading, signIn, signOut, setHost],
+    () => ({ user, token, host, isLoading, signIn, signInWithToken, signOut, setHost }),
+    [user, token, host, isLoading, signIn, signInWithToken, signOut, setHost],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,8 +1,13 @@
+import {
+  DarkTheme as NavDarkTheme,
+  DefaultTheme as NavLightTheme,
+  ThemeProvider,
+} from '@react-navigation/native';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { Slot, useRouter, useSegments } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { useColorScheme } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ActivityIndicator } from 'react-native-paper';
 import { PaperProvider } from 'react-native-paper';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -12,6 +17,7 @@ import { View } from 'react-native';
 import { AuthProvider, useAuth } from '@/auth/AuthContext';
 import { queryClient } from '@/lib/queryClient';
 import { getTheme } from '@/theme';
+import { ThemeModeProvider, useThemeMode } from '@/theme-mode';
 
 /**
  * Route guard: redirect to onboarding (no host), login (no token), or into the
@@ -33,8 +39,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     } else if (!token) {
       if (!inAuthGroup) router.replace('/(auth)/login');
     } else if (inAuthGroup) {
-      // Authenticated but stuck on an auth screen → into the app.
-      router.replace('/(tabs)/spools');
+      // Authenticated but stuck on an auth screen → into the app (Home).
+      router.replace('/(tabs)');
     }
   }, [host, token, isLoading, segments, router]);
 
@@ -50,19 +56,74 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function RootLayout() {
-  const scheme = useColorScheme();
+  return (
+    <ThemeModeProvider>
+      <ThemedRoot />
+    </ThemeModeProvider>
+  );
+}
+
+function ThemedRoot() {
+  const { resolvedScheme: scheme } = useThemeMode();
   const theme = getTheme(scheme);
 
+  // Give React Navigation a theme derived from ours so EVERY navigator's scene
+  // background (Stack + Tabs) matches — otherwise tab screens paint the RN
+  // default background (white) over our themed root.
+  const navBase = scheme === 'dark' ? NavDarkTheme : NavLightTheme;
+  const navTheme = {
+    ...navBase,
+    colors: {
+      ...navBase.colors,
+      background: theme.colors.background,
+      card: theme.colors.surface,
+      text: theme.colors.onSurface,
+      border: theme.colors.outlineVariant,
+      primary: theme.colors.primary,
+      notification: theme.colors.error,
+    },
+  };
+
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    // Apply the theme background at the root so screens (which use transparent
+    // SafeAreaViews) don't fall back to a bare white window — otherwise dark-mode
+    // light text renders on an unthemed white background and is unreadable.
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
-          <PaperProvider theme={theme}>
+          <PaperProvider
+            theme={theme}
+            settings={{
+              // Paper v5 doesn't auto-detect @expo/vector-icons; wire MDI in
+              // explicitly so component icons (magnify, close, sort, …) render.
+              icon: (props) => <MaterialCommunityIcons {...props} />,
+            }}
+          >
             <AuthProvider>
               <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-              <AuthGate>
-                <Slot />
-              </AuthGate>
+              <ThemeProvider value={navTheme}>
+                <AuthGate>
+                  <Stack
+                    screenOptions={{
+                    headerStyle: { backgroundColor: theme.colors.surface },
+                    headerTintColor: theme.colors.onSurface,
+                    headerTitleStyle: { color: theme.colors.onSurface },
+                    contentStyle: { backgroundColor: theme.colors.background },
+                    // iOS back button: chevron only, no "Back"/previous-title text.
+                    headerBackButtonDisplayMode: 'minimal',
+                  }}
+                >
+                  {/* Groups manage their own chrome (tabs / auth stack). */}
+                  <Stack.Screen name="index" options={{ headerShown: false }} />
+                  <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+                  <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                  {/* Root-level detail routes get a header + back button. */}
+                  <Stack.Screen name="spool/[spoolId]" options={{ title: 'Spool' }} />
+                  <Stack.Screen name="ingest" options={{ title: 'Add spool' }} />
+                  <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+                </Stack>
+                </AuthGate>
+              </ThemeProvider>
             </AuthProvider>
           </PaperProvider>
         </QueryClientProvider>

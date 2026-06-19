@@ -46,20 +46,36 @@ export interface Printer {
   type: string;
   status: string;
   cameraUrl?: string;
+  /** The printer's tool slots; assigning a spool targets one of these. */
+  spoolHolders?: SpoolHolder[];
   [key: string]: unknown;
 }
 
-/** A physical holder/adapter a spool may be mounted on. Modelled loosely. */
+/** A physical holder/adapter a spool may be mounted on — a printer's "tool" slot. */
 export interface SpoolHolder {
   spoolHolderId: string;
   name?: string;
+  /** Tool/extruder index on the attached printer (0-based). */
+  slotIndex?: number | null;
+  associatedSpoolId?: string | null;
+  attachedPrinterId?: string | null;
   [key: string]: unknown;
 }
 
 /** A storage location (shelf, bin, dry box, ...). Modelled loosely. */
+/** A subsection ("section") within a storage location, e.g. a shelf or drawer. */
+export interface StorageZone {
+  zoneId: string;
+  name: string;
+  storageLocationId?: string;
+  [key: string]: unknown;
+}
+
 export interface StorageLocation {
   storageLocationId: string;
   name?: string;
+  /** Optional subsections; a spool can be placed in the location or a zone. */
+  zones?: StorageZone[];
   [key: string]: unknown;
 }
 
@@ -152,9 +168,16 @@ export interface Paginated<T> {
 export type SpoolListResponse = Paginated<Spool>;
 
 /** GET /spools/filters — available filter facets. Loose until contract firms up. */
+/** A distinct color option for filtering: the color name plus its hex swatch. */
+export interface ColorOption {
+  color: string;
+  colorHex?: string | null;
+}
+
 export interface SpoolFilters {
   materials?: string[];
-  colors?: string[];
+  // The API returns colors as { color, colorHex } objects, not bare strings.
+  colors?: ColorOption[];
   locations?: StorageLocation[];
   printers?: Printer[];
   [key: string]: unknown;
