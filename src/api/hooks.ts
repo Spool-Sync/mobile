@@ -10,23 +10,52 @@ import {
 import apiClient, { type ApiError } from '@/lib/apiClient';
 import { queryKeys } from '@/api/queryKeys';
 import type {
+  ApiToken,
+  ApiTokenWithRaw,
   AssociateLocationRequest,
+  CreateApiTokenRequest,
+  CreateOrderRequest,
+  CreateRoleRequest,
   CreateSpoolRequest,
+  CreateUserRequest,
+  CreateZoneRequest,
+  Esp32Device,
   FilamentType,
+  IntegrationInstallResponse,
+  IntegrationStatusResponse,
+  IntegrationType,
   LinkNfcRequest,
   LoginRequest,
   LoginResponse,
   MarkSpentRequest,
+  OidcConfig,
+  Order,
+  OrderStatus,
+  PermissionOption,
+  PrintFile,
   Printer,
+  QueuedActionResponse,
   RegisterRequest,
+  Role,
   Spool,
   SpoolFilters,
   SpoolListParams,
   SpoolListResponse,
   StorageLocation,
+  StorageZone,
+  Timelapse,
+  TriggerReorderResponse,
+  TuneState,
+  UpdateEsp32DeviceRequest,
+  UpdateOrderRequest,
+  UpdateRoleRequest,
   UpdateSpoolRequest,
   UpdateStatusRequest,
+  UpdateTuneRequest,
+  UpdateUserRequest,
   UpdateWeightRequest,
+  UpdateZoneRequest,
+  UploadFileInput,
   UsageTrendPoint,
   User,
   UserPreferences,
@@ -454,6 +483,915 @@ export function useAssignSpoolToZone(): UseMutationResult<
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
       invalidateSpools(qc);
+    },
+  });
+}
+
+/** Remove a spool from a zone (it stays in the parent location, zoneId -> null). */
+export function useRemoveSpoolFromZone(): UseMutationResult<
+  void,
+  ApiError,
+  { zoneId: string; spoolId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ zoneId, spoolId }) => {
+      await apiClient.delete(`/storage-locations/zones/${zoneId}/remove-spool`, {
+        data: { spoolId },
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+// ---- Storage location detail + zones -------------------------------------
+
+export function useStorageLocationDetail(
+  locationId: string | undefined,
+): UseQueryResult<StorageLocation, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.storageLocations.detail(locationId ?? ''),
+    enabled: !!locationId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<StorageLocation>(
+        `/storage-locations/${locationId}`,
+      );
+      return data;
+    },
+  });
+}
+
+export function useCreateZone(): UseMutationResult<
+  StorageZone,
+  ApiError,
+  { locationId: string; body: CreateZoneRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ locationId, body }) => {
+      const { data } = await apiClient.post<StorageZone>(
+        `/storage-locations/${locationId}/zones`,
+        body,
+      );
+      return data;
+    },
+    onSuccess: (_data, { locationId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations.detail(locationId) });
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+    },
+  });
+}
+
+export function useUpdateZone(): UseMutationResult<
+  StorageZone,
+  ApiError,
+  { zoneId: string; locationId: string; body: UpdateZoneRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ zoneId, body }) => {
+      const { data } = await apiClient.put<StorageZone>(
+        `/storage-locations/zones/${zoneId}`,
+        body,
+      );
+      return data;
+    },
+    onSuccess: (_data, { locationId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations.detail(locationId) });
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+    },
+  });
+}
+
+export function useDeleteZone(): UseMutationResult<
+  void,
+  ApiError,
+  { zoneId: string; locationId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ zoneId }) => {
+      await apiClient.delete(`/storage-locations/zones/${zoneId}`);
+    },
+    onSuccess: (_data, { locationId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations.detail(locationId) });
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+    },
+  });
+}
+
+// ---- Orders --------------------------------------------------------------
+
+export function useOrders(status?: OrderStatus): UseQueryResult<Order[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.orders.list(status),
+    queryFn: async () => {
+      const { data } = await apiClient.get<Order[]>('/orders', {
+        params: status ? { status } : {},
+      });
+      return data;
+    },
+  });
+}
+
+export function useOrder(orderId: string | undefined): UseQueryResult<Order, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.orders.detail(orderId ?? ''),
+    enabled: !!orderId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<Order>(`/orders/${orderId}`);
+      return data;
+    },
+  });
+}
+
+function invalidateOrders(qc: ReturnType<typeof useQueryClient>): void {
+  qc.invalidateQueries({ queryKey: queryKeys.orders.all() });
+}
+
+export function useCreateOrder(): UseMutationResult<Order, ApiError, CreateOrderRequest> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<Order>('/orders', body);
+      return data;
+    },
+    onSuccess: () => invalidateOrders(qc),
+  });
+}
+
+export function useUpdateOrder(): UseMutationResult<
+  Order,
+  ApiError,
+  { orderId: string; body: UpdateOrderRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderId, body }) => {
+      const { data } = await apiClient.put<Order>(`/orders/${orderId}`, body);
+      return data;
+    },
+    onSuccess: (_data, { orderId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.orders.detail(orderId) });
+      invalidateOrders(qc);
+    },
+  });
+}
+
+export function useDeleteOrder(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (orderId) => {
+      await apiClient.delete(`/orders/${orderId}`);
+    },
+    onSuccess: () => invalidateOrders(qc),
+  });
+}
+
+export function useTriggerReorder(): UseMutationResult<
+  TriggerReorderResponse,
+  ApiError,
+  void
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { data } = await apiClient.post<TriggerReorderResponse>('/orders/trigger-reorder');
+      return data;
+    },
+    onSuccess: () => invalidateOrders(qc),
+  });
+}
+
+// ---- Printer detail + controls -------------------------------------------
+
+export function usePrinter(
+  printerId: string | undefined,
+): UseQueryResult<Printer, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.printers.detail(printerId ?? ''),
+    enabled: !!printerId,
+    staleTime: 5 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<Printer>(`/printers/${printerId}`);
+      return data;
+    },
+  });
+}
+
+function invalidatePrinterDetail(
+  qc: ReturnType<typeof useQueryClient>,
+  printerId: string,
+): void {
+  qc.invalidateQueries({ queryKey: queryKeys.printers.detail(printerId) });
+}
+
+export function usePauseJob(): UseMutationResult<{ ok: true }, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (printerId) => {
+      const { data } = await apiClient.post<{ ok: true }>(`/printers/${printerId}/job/pause`);
+      return data;
+    },
+    onSuccess: (_data, printerId) => invalidatePrinterDetail(qc, printerId),
+  });
+}
+
+export function useResumeJob(): UseMutationResult<{ ok: true }, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (printerId) => {
+      const { data } = await apiClient.post<{ ok: true }>(`/printers/${printerId}/job/resume`);
+      return data;
+    },
+    onSuccess: (_data, printerId) => invalidatePrinterDetail(qc, printerId),
+  });
+}
+
+export function useStopJob(): UseMutationResult<{ ok: true }, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (printerId) => {
+      const { data } = await apiClient.delete<{ ok: true }>(`/printers/${printerId}/job`);
+      return data;
+    },
+    onSuccess: (_data, printerId) => invalidatePrinterDetail(qc, printerId),
+  });
+}
+
+export function useTuneState(
+  printerId: string | undefined,
+): UseQueryResult<TuneState | null, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.printers.tune(printerId ?? ''),
+    enabled: !!printerId,
+    staleTime: 3 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<TuneState | null>(`/printers/${printerId}/tune`);
+      return data;
+    },
+  });
+}
+
+export function useApplyTune(): UseMutationResult<
+  TuneState,
+  ApiError,
+  { printerId: string; body: UpdateTuneRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ printerId, body }) => {
+      const { data } = await apiClient.put<TuneState>(`/printers/${printerId}/tune`, body);
+      return data;
+    },
+    onSuccess: (_data, { printerId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.printers.tune(printerId) });
+      invalidatePrinterDetail(qc, printerId);
+    },
+  });
+}
+
+export function useMoveAxis(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; axis: string; distance: number }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, axis, distance }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/move`,
+        { axis, distance },
+      );
+      return data;
+    },
+  });
+}
+
+export function useMoveAxisAbsolute(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; x?: number; y?: number; z?: number; feedrate?: number }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, x, y, z, feedrate }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/move-to`,
+        { x, y, z, feedrate },
+      );
+      return data;
+    },
+  });
+}
+
+export function useHomeAxes(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; axes?: string }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, axes }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/home`,
+        { axes },
+      );
+      return data;
+    },
+  });
+}
+
+export function useFilamentLoad(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; tool: number; material?: string }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, tool, material }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/filament/load`,
+        { tool, material },
+      );
+      return data;
+    },
+  });
+}
+
+export function useFilamentUnload(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; tool: number }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, tool }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/filament/unload`,
+        { tool },
+      );
+      return data;
+    },
+  });
+}
+
+export function useFilamentChange(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; tool: number; replace?: boolean }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, tool, replace }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/filament/change`,
+        { tool, replace },
+      );
+      return data;
+    },
+  });
+}
+
+export function useFilamentDialogResponse(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; dialogId: string; button: string }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, dialogId, button }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/filament/dialog-response`,
+        { dialog_id: dialogId, button },
+      );
+      return data;
+    },
+  });
+}
+
+export function useSelectTool(): UseMutationResult<
+  QueuedActionResponse,
+  ApiError,
+  { printerId: string; tool: number }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, tool }) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/tool`,
+        { action: 'select', tool },
+      );
+      return data;
+    },
+  });
+}
+
+export function useParkTool(): UseMutationResult<QueuedActionResponse, ApiError, string> {
+  return useMutation({
+    mutationFn: async (printerId) => {
+      const { data } = await apiClient.post<QueuedActionResponse>(
+        `/printers/${printerId}/tool`,
+        { action: 'park' },
+      );
+      return data;
+    },
+  });
+}
+
+/** Remove a spool from a printer holder slot. */
+export function useRemoveSpoolFromHolder(): UseMutationResult<
+  Printer,
+  ApiError,
+  { spoolHolderId: string; force?: boolean }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ spoolHolderId, force }) => {
+      const { data } = await apiClient.delete<Printer>(
+        `/printers/holders/${spoolHolderId}/assign-spool`,
+        { params: { force: force ? '1' : undefined } },
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.printers() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+/** Stage a spool on a holder for the reload workflow. */
+export function useStageSpool(): UseMutationResult<
+  Printer,
+  ApiError,
+  { spoolHolderId: string; spoolId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ spoolHolderId, spoolId }) => {
+      const { data } = await apiClient.put<Printer>(
+        `/printers/holders/${spoolHolderId}/stage-spool`,
+        { spoolId },
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.printers() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+/** Clear a staged spool from a holder. */
+export function useClearStagedSpool(): UseMutationResult<
+  Printer,
+  ApiError,
+  { spoolHolderId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ spoolHolderId }) => {
+      const { data } = await apiClient.delete<Printer>(
+        `/printers/holders/${spoolHolderId}/stage-spool`,
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.printers() });
+      invalidateSpools(qc);
+    },
+  });
+}
+
+/** Initiate the filament reload sequence on a printer. */
+export function useBeginReload(): UseMutationResult<Printer, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (printerId) => {
+      const { data } = await apiClient.post<Printer>(`/printers/${printerId}/begin-reload`);
+      return data;
+    },
+    onSuccess: (_data, printerId) => {
+      invalidatePrinterDetail(qc, printerId);
+      qc.invalidateQueries({ queryKey: queryKeys.printers() });
+    },
+  });
+}
+
+// ---- ESP32 devices -------------------------------------------------------
+
+export function useEsp32Devices(): UseQueryResult<Esp32Device[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.esp32Devices.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<Esp32Device[]>('/esp32-devices');
+      return data;
+    },
+  });
+}
+
+export function useEsp32Device(
+  deviceId: string | undefined,
+): UseQueryResult<Esp32Device, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.esp32Devices.detail(deviceId ?? ''),
+    enabled: !!deviceId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<Esp32Device>(`/esp32-devices/${deviceId}`);
+      return data;
+    },
+  });
+}
+
+export function useUpdateEsp32Device(): UseMutationResult<
+  Esp32Device,
+  ApiError,
+  { deviceId: string; body: UpdateEsp32DeviceRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ deviceId, body }) => {
+      const { data } = await apiClient.put<Esp32Device>(`/esp32-devices/${deviceId}`, body);
+      return data;
+    },
+    onSuccess: (_data, { deviceId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.esp32Devices.detail(deviceId) });
+      qc.invalidateQueries({ queryKey: queryKeys.esp32Devices.list() });
+    },
+  });
+}
+
+export function useDeleteEsp32Device(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (deviceId) => {
+      await apiClient.delete(`/esp32-devices/${deviceId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.esp32Devices.list() });
+    },
+  });
+}
+
+// ---- Files + Timelapses --------------------------------------------------
+
+export function useFiles(): UseQueryResult<PrintFile[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.files.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<PrintFile[]>('/files');
+      return data;
+    },
+  });
+}
+
+export function useUploadFile(): UseMutationResult<
+  PrintFile,
+  ApiError,
+  { file: UploadFileInput; onProgress?: (progress: number) => void }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ file, onProgress }) => {
+      const formData = new FormData();
+      // RN file shape: { uri, name, type }; web: a File/Blob. Both accepted by FormData.
+      formData.append('file', file as never);
+      const { data } = await apiClient.post<PrintFile>('/files', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (e) => {
+          const pct = e.total ? Math.round((e.loaded / e.total) * 100) : 0;
+          onProgress?.(pct);
+        },
+      });
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.files.list() });
+    },
+  });
+}
+
+export function useDeleteFile(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (fileId) => {
+      await apiClient.delete(`/files/${fileId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.files.list() });
+    },
+  });
+}
+
+export function usePrintFile(): UseMutationResult<
+  unknown,
+  ApiError,
+  { fileId: string; printerId: string; printAfterUpload?: boolean; uploadId?: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ fileId, printerId, printAfterUpload, uploadId }) => {
+      const { data } = await apiClient.post(`/files/${fileId}/print`, {
+        printerId,
+        printAfterUpload,
+        uploadId,
+      });
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.timelapses.all() });
+    },
+  });
+}
+
+export function useAllTimelapses(
+  printerId?: string,
+): UseQueryResult<Timelapse[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.timelapses.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<Timelapse[]>('/printers/timelapse', {
+        params: printerId ? { printerId } : {},
+      });
+      return data;
+    },
+  });
+}
+
+export function useTimelapsesByPrinter(
+  printerId: string | undefined,
+): UseQueryResult<Timelapse[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.timelapses.byPrinter(printerId ?? ''),
+    enabled: !!printerId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<Timelapse[]>(`/printers/${printerId}/timelapse`);
+      return data;
+    },
+  });
+}
+
+export function useDeleteTimelapse(): UseMutationResult<
+  void,
+  ApiError,
+  { printerId: string; jobId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ printerId, jobId }) => {
+      await apiClient.delete(`/printers/${printerId}/timelapse/${jobId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.timelapses.all() });
+    },
+  });
+}
+
+// ---- Users ---------------------------------------------------------------
+
+export function useUsers(): UseQueryResult<User[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.users.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<User[]>('/users');
+      return data;
+    },
+  });
+}
+
+export function useUser(userId: string | undefined): UseQueryResult<User, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.users.detail(userId ?? ''),
+    enabled: !!userId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<User>(`/users/${userId}`);
+      return data;
+    },
+  });
+}
+
+export function useCreateUser(): UseMutationResult<User, ApiError, CreateUserRequest> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<User>('/users', body);
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.users.list() });
+    },
+  });
+}
+
+export function useUpdateUser(): UseMutationResult<
+  User,
+  ApiError,
+  { userId: string; body: UpdateUserRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userId, body }) => {
+      const { data } = await apiClient.put<User>(`/users/${userId}`, body);
+      return data;
+    },
+    onSuccess: (_data, { userId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.users.detail(userId) });
+      qc.invalidateQueries({ queryKey: queryKeys.users.list() });
+    },
+  });
+}
+
+export function useDeleteUser(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId) => {
+      await apiClient.delete(`/users/${userId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.users.list() });
+    },
+  });
+}
+
+// ---- Roles ---------------------------------------------------------------
+
+function invalidateRoles(qc: ReturnType<typeof useQueryClient>): void {
+  qc.invalidateQueries({ queryKey: queryKeys.roles.all() });
+}
+
+export function useRoles(): UseQueryResult<Role[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.roles.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<Role[]>('/roles');
+      return data;
+    },
+  });
+}
+
+export function useRole(roleId: string | undefined): UseQueryResult<Role, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.roles.detail(roleId ?? ''),
+    enabled: !!roleId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<Role>(`/roles/${roleId}`);
+      return data;
+    },
+  });
+}
+
+/** The catalogue of available permissions, grouped by feature area. */
+export function usePermissions(): UseQueryResult<PermissionOption[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.roles.permissions(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<PermissionOption[]>('/roles/permissions');
+      return data;
+    },
+  });
+}
+
+export function useCreateRole(): UseMutationResult<Role, ApiError, CreateRoleRequest> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<Role>('/roles', body);
+      return data;
+    },
+    onSuccess: () => invalidateRoles(qc),
+  });
+}
+
+export function useUpdateRole(): UseMutationResult<
+  Role,
+  ApiError,
+  { roleId: string; body: UpdateRoleRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ roleId, body }) => {
+      const { data } = await apiClient.put<Role>(`/roles/${roleId}`, body);
+      return data;
+    },
+    onSuccess: (_data, { roleId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.roles.detail(roleId) });
+      invalidateRoles(qc);
+    },
+  });
+}
+
+export function useDeleteRole(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (roleId) => {
+      await apiClient.delete(`/roles/${roleId}`);
+    },
+    onSuccess: () => invalidateRoles(qc),
+  });
+}
+
+// ---- Advanced settings: OIDC / integrations / API tokens -----------------
+
+export function useOidcConfig(): UseQueryResult<OidcConfig | null, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.settings.oidcConfig(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<OidcConfig | null>('/auth/oidc-config');
+      return data;
+    },
+  });
+}
+
+export function useUpdateOidcConfig(): UseMutationResult<OidcConfig, ApiError, OidcConfig> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.put<OidcConfig>('/auth/oidc-config', body);
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.settings.oidcConfig() });
+    },
+  });
+}
+
+export function useIntegrationTypes(): UseQueryResult<IntegrationType[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.settings.integrations.types(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<IntegrationType[]>('/integrations/types');
+      return data;
+    },
+  });
+}
+
+export function useIntegrationStatus(
+  typeId: string | undefined,
+): UseQueryResult<IntegrationStatusResponse, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.settings.integrations.status(typeId ?? ''),
+    enabled: !!typeId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<IntegrationStatusResponse>(
+        `/integrations/${typeId}/status`,
+      );
+      return data;
+    },
+  });
+}
+
+export function useUploadIntegrationConfig(): UseMutationResult<
+  IntegrationInstallResponse,
+  ApiError,
+  FormData
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (formData) => {
+      const { data } = await apiClient.post<IntegrationInstallResponse>(
+        '/integrations/upload-config',
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.settings.integrations.types() });
+    },
+  });
+}
+
+export function useApiTokens(): UseQueryResult<ApiToken[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.settings.apiTokens.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApiToken[]>('/api-tokens');
+      return data;
+    },
+  });
+}
+
+export function useCreateApiToken(): UseMutationResult<
+  ApiTokenWithRaw,
+  ApiError,
+  CreateApiTokenRequest
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<ApiTokenWithRaw>('/api-tokens', body);
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.settings.apiTokens.list() });
+    },
+  });
+}
+
+export function useRevokeApiToken(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (tokenId) => {
+      await apiClient.delete(`/api-tokens/${tokenId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.settings.apiTokens.list() });
     },
   });
 }

@@ -117,8 +117,8 @@ function PrinterRow({ printer }: { printer: Printer }) {
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32 },
   heading: { fontWeight: '700', marginBottom: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  statCard: { flexGrow: 1, flexBasis: '46%' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  statCard: { width: '48%', marginBottom: 12 },
   statContent: { alignItems: 'flex-start', gap: 6, paddingVertical: 14 },
   statIcon: {
     width: 40,

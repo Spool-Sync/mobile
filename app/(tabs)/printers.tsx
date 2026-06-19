@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import React from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Card, Icon, Text } from 'react-native-paper';
@@ -38,8 +39,13 @@ export default function PrintersScreen() {
 
 function PrinterCard({ item }: { item: Printer }) {
   const { colors } = useAppTheme();
+  const router = useRouter();
   return (
-    <Card mode="elevated" style={styles.card}>
+    <Card
+      mode="elevated"
+      style={styles.card}
+      onPress={() => router.push(`/printer/${item.printerId}`)}
+    >
       <Card.Content style={styles.cardRow}>
         <Icon source="printer-3d" size={30} color={colors.primary} />
         <View style={{ flex: 1 }}>

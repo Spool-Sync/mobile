@@ -121,6 +121,22 @@ function ThemedRoot() {
                   <Stack.Screen name="spool/[spoolId]" options={{ title: 'Spool' }} />
                   <Stack.Screen name="ingest" options={{ title: 'Add spool' }} />
                   <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+                  <Stack.Screen name="orders" options={{ title: 'Orders' }} />
+                  <Stack.Screen name="printer/[printerId]" options={{ title: 'Printer' }} />
+                  <Stack.Screen
+                    name="storage/[storageLocationId]"
+                    options={{ title: 'Storage location' }}
+                  />
+                  <Stack.Screen name="esp32/index" options={{ title: 'ESP32 Devices' }} />
+                  <Stack.Screen name="esp32/[deviceId]" options={{ title: 'ESP32 Device' }} />
+                  <Stack.Screen name="weigh" options={{ title: 'Weigh' }} />
+                  <Stack.Screen name="files" options={{ title: 'Files' }} />
+                  <Stack.Screen name="users" options={{ title: 'Users' }} />
+                  <Stack.Screen name="roles" options={{ title: 'Roles' }} />
+                  <Stack.Screen
+                    name="settings-advanced"
+                    options={{ title: 'Advanced settings' }}
+                  />
                 </Stack>
                 </AuthGate>
               </ThemeProvider>

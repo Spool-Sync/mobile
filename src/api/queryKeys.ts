@@ -1,4 +1,4 @@
-import type { SpoolListParams } from '@/types';
+import type { OrderStatus, SpoolListParams } from '@/types';
 
 /**
  * Centralized react-query key factory. Every query/mutation in the app uses
@@ -25,6 +25,65 @@ export const queryKeys = {
   },
 
   filamentTypes: () => ['filament-types'] as const,
-  printers: () => ['printers'] as const,
-  storageLocations: () => ['storage-locations'] as const,
+
+  printers: Object.assign(() => ['printers'] as const, {
+    all: () => ['printers'] as const,
+    detail: (printerId: string) => ['printers', 'detail', printerId] as const,
+    tune: (printerId: string) => ['printers', 'tune', printerId] as const,
+  }),
+
+  storageLocations: Object.assign(() => ['storage-locations'] as const, {
+    all: () => ['storage-locations'] as const,
+    detail: (locationId: string) => ['storage-locations', 'detail', locationId] as const,
+  }),
+
+  orders: {
+    all: () => ['orders'] as const,
+    list: (status?: OrderStatus) => ['orders', 'list', status ?? null] as const,
+    detail: (orderId: string) => ['orders', 'detail', orderId] as const,
+  },
+
+  esp32Devices: {
+    all: () => ['esp32-devices'] as const,
+    list: () => ['esp32-devices', 'list'] as const,
+    detail: (deviceId: string) => ['esp32-devices', 'detail', deviceId] as const,
+  },
+
+  files: {
+    all: () => ['files'] as const,
+    list: () => ['files', 'list'] as const,
+    detail: (fileId: string) => ['files', 'detail', fileId] as const,
+  },
+
+  timelapses: {
+    all: () => ['timelapses'] as const,
+    list: () => ['timelapses', 'list'] as const,
+    byPrinter: (printerId: string) => ['timelapses', 'by-printer', printerId] as const,
+  },
+
+  users: {
+    all: () => ['users'] as const,
+    list: () => ['users', 'list'] as const,
+    detail: (userId: string) => ['users', 'detail', userId] as const,
+  },
+
+  roles: {
+    all: () => ['roles'] as const,
+    list: () => ['roles', 'list'] as const,
+    detail: (roleId: string) => ['roles', 'detail', roleId] as const,
+    permissions: () => ['roles', 'permissions'] as const,
+  },
+
+  settings: {
+    oidcConfig: () => ['settings', 'oidc-config'] as const,
+    integrations: {
+      all: () => ['integrations'] as const,
+      types: () => ['integrations', 'types'] as const,
+      status: (typeId: string) => ['integrations', 'status', typeId] as const,
+    },
+    apiTokens: {
+      all: () => ['api-tokens'] as const,
+      list: () => ['api-tokens', 'list'] as const,
+    },
+  },
 } as const;

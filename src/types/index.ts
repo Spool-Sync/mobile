@@ -13,6 +13,8 @@ export type OrderStatus =
   | 'OUT_OF_STOCK'
   | 'TO_ORDER'
   | 'DISCONTINUED'
+  | 'REORDER_NEEDED'
+  | 'DELIVERED'
   | (string & {});
 
 export const ORDER_STATUS_DEFAULT: OrderStatus = 'IN_STOCK';
@@ -48,7 +50,61 @@ export interface Printer {
   cameraUrl?: string;
   /** The printer's tool slots; assigning a spool targets one of these. */
   spoolHolders?: SpoolHolder[];
+  /** Active print job details (present when PRINTING/PAUSED). */
+  currentJobDetails?: {
+    printJobId?: string;
+    fileName?: string;
+    progress?: number;
+    timePrinting?: number;
+    timeRemaining?: number;
+    tempNozzle?: number;
+    targetNozzle?: number;
+    tempBed?: number;
+    targetBed?: number;
+    axisZ?: number;
+    speed?: number;
+    flow?: number;
+    [key: string]: unknown;
+  };
+  connectionDetails?: {
+    printerModel?: string;
+    firmwareVersion?: string;
+    serialNumber?: string;
+    [key: string]: unknown;
+  };
+  filamentOp?: {
+    active: boolean;
+    dialogId?: string;
+    phase?: string;
+    buttons?: string[];
+    [key: string]: unknown;
+  };
+  timelapseConfig?: {
+    mode?: 'DISABLED' | 'TIMELAPSE' | 'PRINT' | (string & {});
+    enabled?: boolean;
+    frameCount?: number;
+    [key: string]: unknown;
+  };
+  features?: string[];
+  connectMode?: 'connect_server' | 'prusa_link' | 'octoprint' | (string & {});
+  bedDimensions?: { x: number; y: number; z: number };
+  activeTool?: number;
   [key: string]: unknown;
+}
+
+/** Live speed/flow tune state for an active print (GET/PUT /printers/:id/tune). */
+export interface TuneState {
+  speed?: number;
+  flow?: number;
+  [key: string]: unknown;
+}
+
+export type UpdateTuneRequest = Partial<TuneState>;
+
+/** Generic "queued for execution within 30s" acknowledgement from motion/filament commands. */
+export interface QueuedActionResponse {
+  queued: boolean;
+  message?: string;
 }
 
 /** A physical holder/adapter a spool may be mounted on — a printer's "tool" slot. */
@@ -67,16 +123,37 @@ export interface SpoolHolder {
 export interface StorageZone {
   zoneId: string;
   name: string;
+  description?: string | null;
   storageLocationId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  /** Spools assigned to this zone (included by the location-detail endpoint). */
+  spools?: Spool[];
   [key: string]: unknown;
 }
 
 export interface StorageLocation {
   storageLocationId: string;
   name?: string;
+  type?: 'DRYER' | 'LONG_TERM_STORAGE' | 'OPEN_SHELF' | 'OTHER' | (string & {});
+  description?: string | null;
   /** Optional subsections; a spool can be placed in the location or a zone. */
   zones?: StorageZone[];
+  /** Spools in this location not assigned to any zone (location-detail endpoint). */
+  spools?: Spool[];
+  createdAt?: string;
+  updatedAt?: string;
   [key: string]: unknown;
+}
+
+export interface CreateZoneRequest {
+  name: string;
+  description?: string | null;
+}
+
+export interface UpdateZoneRequest {
+  name?: string;
+  description?: string | null;
 }
 
 export interface Spool {
@@ -116,6 +193,9 @@ export interface User {
   username: string;
   email: string;
   isSuperAdmin: boolean;
+  customRoles?: Role[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 /** User preferences — shape is open-ended; refine when contract firms up. */
@@ -235,4 +315,225 @@ export interface LinkNfcRequest {
 
 export interface MarkSpentRequest {
   spent: boolean;
+}
+
+// ---- Orders --------------------------------------------------------------
+
+export interface Order {
+  orderId: string;
+  filamentTypeId: string;
+  quantity: number;
+  unit: string;
+  status: OrderStatus;
+  orderDate: string;
+  estimatedDeliveryDate: string | null;
+  retailer: string | null;
+  orderUrl: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  filamentType?: FilamentType;
+}
+
+export interface CreateOrderRequest {
+  filamentTypeId: string;
+  quantity: number;
+  unit?: string;
+  status?: OrderStatus;
+  orderDate?: string;
+  estimatedDeliveryDate?: string | null;
+  retailer?: string | null;
+  orderUrl?: string | null;
+  notes?: string | null;
+}
+
+export type UpdateOrderRequest = Partial<Omit<Order, 'orderId' | 'createdAt'>>;
+
+export interface TriggerReorderResponse {
+  processed: number;
+  orders: Order[];
+}
+
+// ---- ESP32 devices -------------------------------------------------------
+
+export interface DetectedChannel {
+  i2cAddress: number | null;
+  deviceType: string;
+  subChannel: number;
+  suggestedChannel: number | null;
+  capability: 'LOAD_CELL' | 'NFC' | 'MUX' | 'UNKNOWN' | (string & {});
+}
+
+export interface Esp32Device {
+  deviceId: string;
+  name: string;
+  uniqueDeviceId: string;
+  ipAddress: string | null;
+  lastSeen: string | null;
+  detectedChannels: DetectedChannel[] | null;
+  spoolHolders?: Array<{
+    spoolHolderId: string;
+    name: string;
+    channel: number | null;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateEsp32DeviceRequest {
+  name: string;
+}
+
+// ---- Files + Timelapses --------------------------------------------------
+
+export interface PrintFile {
+  fileId: string;
+  name: string;
+  size: number;
+  contentType: string;
+  printerModel?: string | null;
+  tools?: Array<{ tool: number; material?: string | null; color?: string | null }>;
+  estimatedTime?: number | null;
+  filamentUsed?: number | null;
+  createdAt: string;
+}
+
+export interface Timelapse {
+  printerId: string;
+  printerName: string;
+  jobId: string;
+  filename: string;
+  url: string;
+}
+
+/**
+ * A file to upload. On RN this is `{ uri, name, type }`; on web a `Blob`/`File`.
+ * Both are accepted by FormData.append.
+ */
+export type UploadFileInput =
+  | { uri: string; name: string; type: string }
+  | Blob;
+
+// ---- Users + Roles -------------------------------------------------------
+
+export interface Role {
+  id: string;
+  name: string;
+  description?: string | null;
+  permissions: string[];
+  isSystem: boolean;
+  source?: 'sso' | string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  _count?: { users: number };
+}
+
+/** Alias for screens following the users-spec naming. */
+export type CustomRole = Role;
+
+/** A catalogue group of available permissions (GET /roles/permissions). */
+export interface PermissionOption {
+  group: string;
+  label: string;
+  permissions: string[];
+}
+
+export interface CreateUserRequest {
+  username: string;
+  email: string;
+  password: string;
+  roleIds?: string[];
+}
+
+export interface UpdateUserRequest {
+  username?: string;
+  email?: string;
+  password?: string;
+  roleIds?: string[];
+}
+
+export interface CreateRoleRequest {
+  name: string;
+  description?: string | null;
+  permissions?: string[];
+}
+
+export interface UpdateRoleRequest {
+  name?: string;
+  description?: string | null;
+  permissions?: string[];
+}
+
+// ---- Advanced settings: OIDC / integrations / API tokens -----------------
+
+export interface OidcConfig {
+  id?: string;
+  enabled: boolean;
+  issuer: string;
+  clientId: string;
+  /** Masked as '••••••' on read; send the same to preserve, or a new value to change. */
+  clientSecret: string;
+  callbackUrl?: string;
+}
+
+export interface IntegrationConnectionField {
+  fieldName: string;
+  label: string;
+  type: 'text' | 'password' | 'url' | 'email' | (string & {});
+  required: boolean;
+  placeholder?: string;
+  helpText?: string;
+}
+
+export interface IntegrationCapabilities {
+  status?: boolean;
+  progress?: boolean;
+  model?: boolean;
+  [key: string]: unknown;
+}
+
+export interface IntegrationType {
+  id: string;
+  name: string;
+  displayName?: string;
+  version: string;
+  description: string;
+  connectionFields: IntegrationConnectionField[];
+  capabilities: IntegrationCapabilities;
+  statusDisplayLabels?: Record<string, string>;
+  [key: string]: unknown;
+}
+
+export interface IntegrationInstallResponse {
+  id: string;
+  name: string;
+  installed: boolean;
+}
+
+export interface IntegrationStatusResponse {
+  typeId: string;
+  valid: boolean;
+  message?: string;
+}
+
+export interface ApiToken {
+  tokenId: string;
+  name: string;
+  prefix: string;
+  permissions: string[];
+  userId?: string;
+  lastUsedAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+}
+
+export interface CreateApiTokenRequest {
+  name: string;
+  permissions?: string[];
+  expiresAt?: string | null;
+}
+
+/** POST /api-tokens response — includes the raw token, shown ONCE only. */
+export interface ApiTokenWithRaw extends ApiToken {
+  token: string;
 }
