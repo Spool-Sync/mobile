@@ -1,8 +1,20 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { HelperText, TextInput } from 'react-native-paper';
 
+import { useFilamentTypes } from '@/api/hooks';
+import { AutocompleteInput } from '@/components/AutocompleteInput';
+
 import type { FormValidation, NewSpoolFormState } from './ingestForm';
+
+// Common materials offered as suggestions, mirroring the web add-filament dialog.
+const COMMON_MATERIALS = [
+  'PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'NYLON', 'PC', 'HIPS', 'PVA', 'PA-CF', 'PETG-CF', 'PLA-CF',
+];
+
+function distinct(values: (string | undefined | null)[]): string[] {
+  return Array.from(new Set(values.filter((v): v is string => !!v && v.trim().length > 0))).sort();
+}
 
 interface NewSpoolFormProps {
   form: NewSpoolFormState;
@@ -20,6 +32,17 @@ export function NewSpoolForm({
   disabled,
 }: NewSpoolFormProps): React.ReactElement {
   const set = (key: FieldKey) => (text: string) => onChange({ ...form, [key]: text });
+
+  // Suggestions sourced from existing filament types (like the web comboboxes).
+  const filamentTypes = useFilamentTypes();
+  const { brands, names, materials } = useMemo(() => {
+    const fts = filamentTypes.data ?? [];
+    return {
+      brands: distinct(fts.map((f) => f.brand)),
+      names: distinct(fts.map((f) => f.name)),
+      materials: distinct([...COMMON_MATERIALS, ...fts.map((f) => f.material)]),
+    };
+  }, [filamentTypes.data]);
 
   const field = (
     key: FieldKey,
@@ -48,9 +71,31 @@ export function NewSpoolForm({
 
   return (
     <View style={styles.container}>
-      {field('name', 'Name')}
-      {field('brand', 'Brand')}
-      {field('material', 'Material (e.g. PLA, PETG)')}
+      <AutocompleteInput
+        label="Name"
+        value={form.name}
+        onChangeText={set('name')}
+        suggestions={names}
+        disabled={disabled}
+        error={validation.errors.name}
+      />
+      <AutocompleteInput
+        label="Brand"
+        value={form.brand}
+        onChangeText={set('brand')}
+        suggestions={brands}
+        disabled={disabled}
+        error={validation.errors.brand}
+      />
+      <AutocompleteInput
+        label="Material (e.g. PLA, PETG)"
+        value={form.material}
+        onChangeText={set('material')}
+        suggestions={materials}
+        disabled={disabled}
+        error={validation.errors.material}
+        autoCapitalize="characters"
+      />
       {field('colorHex', 'Color hex', { numeric: true, placeholder: '#1a73e8' })}
 
       <View style={styles.row}>

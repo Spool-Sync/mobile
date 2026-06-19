@@ -5,5 +5,5 @@ import React from 'react';
 // bootstrap completes. We default into the app; the gate redirects to
 // onboarding/login as needed.
 export default function Index() {
-  return <Redirect href="/(tabs)/spools" />;
+  return <Redirect href="/(tabs)" />;
 }

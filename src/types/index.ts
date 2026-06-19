@@ -118,6 +118,12 @@ export interface SpoolHolder {
   associatedSpool?: Spool | null;
   stagedSpool?: Spool | null;
   attachedPrinterId?: string | null;
+  /** Ingest stations (assignmentType INGEST_POINT) may carry sensors. */
+  assignmentType?: 'INGEST_POINT' | 'PRINTER' | (string & {});
+  hasLoadCell?: boolean;
+  hasNfc?: boolean;
+  currentWeight_g?: number | null;
+  nfcTagId?: string | null;
   [key: string]: unknown;
 }
 
@@ -292,7 +298,9 @@ export interface FilamentTypeData {
   name?: string;
   brand?: string;
   material?: string;
-  colorHex?: string;
+  color?: string | null;
+  colorHex?: string | null;
+  custom?: boolean;
   diameter_mm?: number;
   density_g_cm3?: number;
   nozzleTempMin?: number;

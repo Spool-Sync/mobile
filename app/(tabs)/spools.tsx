@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import {
@@ -50,6 +50,16 @@ export default function SpoolsScreen() {
     }, 300);
     return () => clearTimeout(t);
   }, [search]);
+
+  // Allow deep-links (e.g. Home's "Low Stock" card → ?status=REORDER_NEEDED) to
+  // pre-apply the status filter. Only applies when a status param is present.
+  const { status: statusParam } = useLocalSearchParams<{ status?: string }>();
+  React.useEffect(() => {
+    if (statusParam) {
+      setOrderStatus(statusParam as OrderStatus);
+      setPage(1);
+    }
+  }, [statusParam]);
 
   const params: SpoolListParams = useMemo(
     () => ({

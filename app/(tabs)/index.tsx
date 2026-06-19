@@ -1,22 +1,12 @@
 import { useRouter } from 'expo-router';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Button, Card, Chip, Icon, Text } from 'react-native-paper';
+import { ActivityIndicator, Button, Card, Icon, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { usePrinters, useSpools } from '@/api/hooks';
-import type { Printer } from '@/types';
-import { useAppTheme, type AppTheme } from '@/theme';
-
-// Printer status → chip tone, mirroring the web dashboard.
-function statusTone(theme: AppTheme, status: string): { bg: string; fg: string; dot: string } {
-  const s = status?.toUpperCase();
-  if (s === 'PRINTING' || s === 'OPERATIONAL')
-    return { bg: theme.colors.successContainer, fg: theme.colors.onSuccessContainer, dot: theme.colors.success };
-  if (s === 'ERROR' || s === 'OFFLINE')
-    return { bg: theme.colors.errorContainer, fg: theme.colors.onErrorContainer, dot: theme.colors.error };
-  return { bg: theme.colors.surfaceVariant, fg: theme.colors.onSurfaceVariant, dot: theme.colors.onSurfaceVariant };
-}
+import { PrinterCard } from '@/components/printers/PrinterCard';
+import { useAppTheme } from '@/theme';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -31,10 +21,35 @@ export default function HomeScreen() {
   const printingNow = printerList.filter((p) => p.status?.toUpperCase() === 'PRINTING').length;
 
   const stats = [
-    { label: 'Active Spools', value: active.data?.total, icon: 'circle-slice-8', loading: active.isLoading },
-    { label: 'Printers', value: printerList.length, icon: 'printer-3d', loading: printers.isLoading },
-    { label: 'Printing Now', value: printingNow, icon: 'printer-3d-nozzle', loading: printers.isLoading },
-    { label: 'Low Stock', value: lowStock.data?.total, icon: 'alert-outline', loading: lowStock.isLoading },
+    {
+      label: 'Active Spools',
+      value: active.data?.total,
+      icon: 'circle-slice-8',
+      loading: active.isLoading,
+      onPress: () => router.navigate('/(tabs)/spools'),
+    },
+    {
+      label: 'Printers',
+      value: printerList.length,
+      icon: 'printer-3d',
+      loading: printers.isLoading,
+      onPress: () => router.navigate('/(tabs)/printers'),
+    },
+    {
+      label: 'Printing Now',
+      value: printingNow,
+      icon: 'printer-3d-nozzle',
+      loading: printers.isLoading,
+      onPress: () => router.navigate('/(tabs)/printers'),
+    },
+    {
+      label: 'Low Stock',
+      value: lowStock.data?.total,
+      icon: 'alert-outline',
+      loading: lowStock.isLoading,
+      // Land on Spools pre-filtered to the low-stock (reorder-needed) status.
+      onPress: () => router.navigate('/(tabs)/spools?status=REORDER_NEEDED'),
+    },
   ];
 
   return (
@@ -46,7 +61,7 @@ export default function HomeScreen() {
 
         <View style={styles.grid}>
           {stats.map((s) => (
-            <Card key={s.label} mode="elevated" style={styles.statCard}>
+            <Card key={s.label} mode="elevated" style={styles.statCard} onPress={s.onPress}>
               <Card.Content style={styles.statContent}>
                 <View style={[styles.statIcon, { backgroundColor: theme.colors.primaryContainer }]}>
                   <Icon source={s.icon} size={22} color={theme.colors.primary} />
@@ -80,37 +95,18 @@ export default function HomeScreen() {
             No printers yet.
           </Text>
         ) : (
-          printerList.slice(0, 5).map((p) => <PrinterRow key={p.printerId} printer={p} />)
+          printerList
+            .slice(0, 5)
+            .map((p) => (
+              <PrinterCard
+                key={p.printerId}
+                printer={p}
+                onPress={() => router.push(`/printer/${p.printerId}`)}
+              />
+            ))
         )}
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function PrinterRow({ printer }: { printer: Printer }) {
-  const theme = useAppTheme();
-  const tone = statusTone(theme, printer.status);
-  return (
-    <Card mode="elevated" style={styles.printerCard}>
-      <Card.Content style={styles.printerRow}>
-        <Icon source="printer-3d" size={28} color={theme.colors.primary} />
-        <View style={{ flex: 1 }}>
-          <Text variant="titleSmall" numberOfLines={1}>
-            {printer.name}
-          </Text>
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} numberOfLines={1}>
-            {printer.type || '—'}
-          </Text>
-        </View>
-        <Chip
-          compact
-          style={{ backgroundColor: tone.bg }}
-          textStyle={{ color: tone.fg }}
-        >
-          {printer.status || 'Unknown'}
-        </Chip>
-      </Card.Content>
-    </Card>
   );
 }
 

@@ -1,5 +1,5 @@
 import NfcManager, { Ndef, NfcTech, TagEvent } from 'react-native-nfc-manager';
-import { decode, decodeMultiple } from 'cbor-x';
+import { decodeMultiple } from 'cbor-x';
 
 /**
  * ============================================================================
@@ -261,7 +261,16 @@ export function parseOpenPrintTagPayload(data: Uint8Array | number[]): OpenPrint
   try {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
 
-    const meta = decode(bytes) as CborMap;
+    // The payload concatenates several CBOR items (meta + main + aux, plus any
+    // padding). cbor-x's decode() throws if the whole buffer isn't a single
+    // value, so decode just the FIRST item and tolerate trailing bytes.
+    const decodeFirst = (b: Uint8Array): CborMap | null => {
+      const items = decodeMultiple(b) as CborMap[] | undefined;
+      return items && items.length > 0 ? items[0] : null;
+    };
+
+    const meta = decodeFirst(bytes);
+    if (!meta) return null;
 
     let main: CborMap | null = null;
     let aux: CborMap | null = null;
@@ -270,9 +279,9 @@ export function parseOpenPrintTagPayload(data: Uint8Array | number[]): OpenPrint
     const auxOffset = get(meta, 2); // aux_region_offset
 
     if (typeof mainOffset === 'number') {
-      main = decode(bytes.slice(mainOffset)) as CborMap;
+      main = decodeFirst(bytes.slice(mainOffset));
       if (typeof auxOffset === 'number') {
-        aux = decode(bytes.slice(auxOffset)) as CborMap;
+        aux = decodeFirst(bytes.slice(auxOffset));
       }
     } else {
       // No explicit offsets: sections packed consecutively -> [meta, main, aux?]

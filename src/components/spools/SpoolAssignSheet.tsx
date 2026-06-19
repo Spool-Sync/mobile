@@ -149,7 +149,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     borderRadius: 20,
     paddingVertical: 12,
-    overflow: 'hidden',
   },
   title: {
     paddingHorizontal: 20,

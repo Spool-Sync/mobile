@@ -24,7 +24,14 @@ export const queryKeys = {
     usageTrendByType: () => ['spools', 'usage-trend-by-type'] as const,
   },
 
-  filamentTypes: () => ['filament-types'] as const,
+  filamentTypes: Object.assign(() => ['filament-types'] as const, {
+    brands: () => ['filament-types', 'brands'] as const,
+    materialTypes: (brand: string) => ['filament-types', 'material-types', brand] as const,
+    materials: (brand: string, materialType: string) =>
+      ['filament-types', 'materials', brand, materialType] as const,
+    variants: (brand: string, materialType: string, name: string) =>
+      ['filament-types', 'variants', brand, materialType, name] as const,
+  }),
 
   printers: Object.assign(() => ['printers'] as const, {
     all: () => ['printers'] as const,

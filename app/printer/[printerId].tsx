@@ -1222,7 +1222,7 @@ const styles = StyleSheet.create({
 
   wrapActions: { flexWrap: 'wrap', gap: 8, justifyContent: 'flex-start' },
 
-  modal: { marginHorizontal: 20, borderRadius: 20, paddingVertical: 16, overflow: 'hidden' },
+  modal: { marginHorizontal: 20, borderRadius: 20, paddingVertical: 16 },
   modalTitle: { paddingHorizontal: 20, paddingBottom: 10 },
   modalBody: { paddingHorizontal: 20, gap: 20 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 16, paddingTop: 16 },

@@ -39,6 +39,7 @@ import type {
   Role,
   Spool,
   SpoolFilters,
+  SpoolHolder,
   SpoolListParams,
   SpoolListResponse,
   StorageLocation,
@@ -398,6 +399,100 @@ export function useFilamentTypes(): UseQueryResult<FilamentType[], ApiError> {
     queryKey: queryKeys.filamentTypes(),
     queryFn: async () => {
       const { data } = await apiClient.get<FilamentType[]>('/filament-types');
+      return data;
+    },
+  });
+}
+
+// ---- Filament catalog: cascading picker (brand → material type → material →
+// color variant), mirroring the web ingest dialog. ------------------------
+
+/** Ingest stations: spool holders with a load cell / NFC used to weigh new spools. */
+export function useIngestStations(): UseQueryResult<SpoolHolder[], ApiError> {
+  return useQuery({
+    queryKey: ['spool-holders', 'ingest'],
+    queryFn: async () => {
+      const { data } = await apiClient.get<SpoolHolder[]>('/spool-holders', {
+        params: { assignmentType: 'INGEST_POINT' },
+      });
+      return data;
+    },
+  });
+}
+
+export function useFilamentBrands(): UseQueryResult<string[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.filamentTypes.brands(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<string[]>('/filament-types/brands');
+      return data;
+    },
+  });
+}
+
+export function useMaterialTypes(brand: string | undefined): UseQueryResult<string[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.filamentTypes.materialTypes(brand ?? ''),
+    enabled: !!brand,
+    queryFn: async () => {
+      const { data } = await apiClient.get<string[]>('/filament-types/material-types', {
+        params: { brand },
+      });
+      return data;
+    },
+  });
+}
+
+export function useMaterials(
+  brand: string | undefined,
+  materialType: string | undefined,
+): UseQueryResult<string[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.filamentTypes.materials(brand ?? '', materialType ?? ''),
+    enabled: !!brand && !!materialType,
+    queryFn: async () => {
+      const { data } = await apiClient.get<string[]>('/filament-types/materials', {
+        params: { brand, materialType },
+      });
+      return data;
+    },
+  });
+}
+
+/**
+ * All filament types for a brand + material type (product name optional). Used to
+ * auto-match an OpenPrintTag: we pick the closest color among these, mirroring
+ * the web's lenient matching rather than requiring an exact product-name hit.
+ */
+export function useFilamentMatch(
+  brand: string | undefined,
+  materialType: string | undefined,
+): UseQueryResult<FilamentType[], ApiError> {
+  return useQuery({
+    queryKey: ['filament-types', 'match', brand ?? '', materialType ?? ''],
+    enabled: !!brand && !!materialType,
+    queryFn: async () => {
+      const { data } = await apiClient.get<FilamentType[]>('/filament-types', {
+        params: { brand, material: materialType },
+      });
+      return data;
+    },
+  });
+}
+
+/** Color variants for a brand + material type + product name. */
+export function useFilamentVariants(
+  brand: string | undefined,
+  materialType: string | undefined,
+  name: string | undefined,
+): UseQueryResult<FilamentType[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.filamentTypes.variants(brand ?? '', materialType ?? '', name ?? ''),
+    enabled: !!brand && !!materialType && !!name,
+    queryFn: async () => {
+      const { data } = await apiClient.get<FilamentType[]>('/filament-types', {
+        params: { brand, material: materialType, name },
+      });
       return data;
     },
   });

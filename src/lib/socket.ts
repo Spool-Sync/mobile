@@ -70,6 +70,43 @@ export function connectSocket(host: string): void {
   );
 }
 
+/**
+ * Subscribe to a printer's live camera frames. Returns base64 JPEG data URIs via
+ * `onFrame`. Call the returned function to stop. No-op if not connected yet.
+ */
+export function subscribePrinterCamera(
+  printerId: string,
+  onFrame: (dataUri: string) => void,
+): () => void {
+  if (!socket || !printerId) return () => {};
+  const s = socket;
+  const handler = (f: { printerId?: string; data?: string }) => {
+    if (f?.printerId === printerId && f.data) onFrame(`data:image/jpeg;base64,${f.data}`);
+  };
+  s.on('camera:frame', handler);
+  s.emit('camera:subscribe', { printerId });
+  return () => {
+    s.off('camera:frame', handler);
+    s.emit('camera:unsubscribe', { printerId });
+  };
+}
+
+export interface IngestUpdate {
+  spoolHolderId: string;
+  nfcTagId: string | null;
+  currentWeight_g: number | null;
+  knownSpool?: unknown;
+}
+
+/** Subscribe to live ingest-station readings (scale weight / NFC). Broadcast. */
+export function subscribeIngestUpdates(onUpdate: (u: IngestUpdate) => void): () => void {
+  if (!socket) return () => {};
+  const s = socket;
+  const handler = (u: IngestUpdate) => onUpdate(u);
+  s.on('ingest:update', handler);
+  return () => s.off('ingest:update', handler);
+}
+
 /** Tear down the socket connection (on logout / host change). */
 export function disconnectSocket(): void {
   if (socket) {
