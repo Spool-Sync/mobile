@@ -695,6 +695,23 @@ export function useDeleteStorageLocation(): UseMutationResult<void, ApiError, st
   });
 }
 
+export function useCreateStorageLocation(): UseMutationResult<
+  StorageLocation,
+  ApiError,
+  { name: string; type?: string; description?: string | null }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<StorageLocation>('/storage-locations', body);
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+    },
+  });
+}
+
 // ---- Orders --------------------------------------------------------------
 
 export function useOrders(status?: OrderStatus): UseQueryResult<Order[], ApiError> {
