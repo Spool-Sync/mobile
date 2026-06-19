@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import {
   ActivityIndicator,
@@ -42,6 +42,8 @@ import {
 } from '@/api/hooks';
 import type { ApiError } from '@/lib/apiClient';
 import type { Printer, SpoolHolder, Spool } from '@/types';
+import { useAuth } from '@/auth/AuthContext';
+import { API_PATH } from '@/lib/config';
 import { ColorSwatch } from '@/components/spools/ColorSwatch';
 import { ErrorState } from '@/components/spools/StateViews';
 import { formatGrams, remainingFraction, safeColorHex, spoolTitle } from '@/components/spools/spoolHelpers';
@@ -346,6 +348,9 @@ export default function PrinterDetailScreen() {
 /* Camera hero                                                                */
 /* -------------------------------------------------------------------------- */
 
+/** How often to pull a fresh camera poster, giving a near-live view. */
+const POSTER_REFRESH_MS = 4000;
+
 function CameraHero({
   printer,
   active,
@@ -356,28 +361,51 @@ function CameraHero({
   job: Printer['currentJobDetails'];
 }) {
   const theme = useAppTheme();
-  const [failed, setFailed] = useState(false);
-  const url = printer.cameraUrl;
+  const { host, token } = useAuth();
+  const hasCamera = !!printer.cameraUrl;
+  const [tick, setTick] = useState(0);
+  const [ready, setReady] = useState(false);
+
+  // The backend keeps a recent snapshot ("poster") warm so the first frame shows
+  // instantly; we then re-pull it periodically for a near-live view. (React
+  // Native's <Image> can't render the raw MJPEG/RTSP stream, so the periodic
+  // poster IS the live feed here.)
+  useEffect(() => {
+    if (!hasCamera) return undefined;
+    const id = setInterval(() => setTick((t) => t + 1), POSTER_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [hasCamera]);
+
+  const posterUri =
+    hasCamera && host && token
+      ? `${host}${API_PATH}/printers/${printer.printerId}/camera/poster?token=${token}&t=${tick}`
+      : null;
 
   return (
     <Card mode="elevated">
       <View style={styles.heroWrap}>
-        {url && !failed ? (
-          <Image
-            source={{ uri: url }}
-            style={styles.hero}
-            resizeMode="cover"
-            onError={() => setFailed(true)}
-          />
+        {posterUri ? (
+          <>
+            <Image
+              source={{ uri: posterUri }}
+              style={styles.hero}
+              resizeMode="cover"
+              onLoad={() => setReady(true)}
+            />
+            {!ready ? (
+              <View style={[styles.heroPlaceholder, styles.heroOverlay, { backgroundColor: theme.colors.surfaceVariant }]}>
+                <ActivityIndicator />
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
+                  Connecting…
+                </Text>
+              </View>
+            ) : null}
+          </>
         ) : (
           <View style={[styles.hero, styles.heroPlaceholder, { backgroundColor: theme.colors.surfaceVariant }]}>
-            <Icon
-              source={failed ? 'video-off-outline' : 'camera-off-outline'}
-              size={40}
-              color={theme.colors.onSurfaceVariant}
-            />
+            <Icon source="camera-off-outline" size={40} color={theme.colors.onSurfaceVariant} />
             <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
-              {failed ? 'Stream unavailable' : 'No camera configured'}
+              No camera configured
             </Text>
           </View>
         )}
@@ -1182,6 +1210,7 @@ const styles = StyleSheet.create({
   heroWrap: { borderRadius: 12, overflow: 'hidden' },
   hero: { width: '100%', aspectRatio: 16 / 9 },
   heroPlaceholder: { alignItems: 'center', justifyContent: 'center' },
+  heroOverlay: { ...StyleSheet.absoluteFillObject },
   heroProgress: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 8 },
 
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
