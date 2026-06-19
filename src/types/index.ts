@@ -114,11 +114,27 @@ export interface SpoolHolder {
   /** Tool/extruder index on the attached printer (0-based). */
   slotIndex?: number | null;
   associatedSpoolId?: string | null;
+  /** The spool currently loaded in this slot (included by the printers endpoint). */
+  associatedSpool?: Spool | null;
+  stagedSpool?: Spool | null;
   attachedPrinterId?: string | null;
   [key: string]: unknown;
 }
 
-/** A storage location (shelf, bin, dry box, ...). Modelled loosely. */
+/**
+ * Join record linking a spool to a storage location/zone. The location-detail
+ * endpoint returns these (NOT bare spools) — the real spool is under `.spool`.
+ */
+export interface StorageLocationSpool {
+  spoolId: string;
+  storageLocationId?: string;
+  zoneId?: string | null;
+  spool: Spool;
+  zone?: { zoneId: string; name: string } | null;
+  linkedAt?: string;
+  [key: string]: unknown;
+}
+
 /** A subsection ("section") within a storage location, e.g. a shelf or drawer. */
 export interface StorageZone {
   zoneId: string;
@@ -127,8 +143,8 @@ export interface StorageZone {
   storageLocationId?: string;
   createdAt?: string;
   updatedAt?: string;
-  /** Spools assigned to this zone (included by the location-detail endpoint). */
-  spools?: Spool[];
+  /** Spool join records assigned to this zone (location-detail endpoint). */
+  spools?: StorageLocationSpool[];
   [key: string]: unknown;
 }
 
@@ -139,8 +155,8 @@ export interface StorageLocation {
   description?: string | null;
   /** Optional subsections; a spool can be placed in the location or a zone. */
   zones?: StorageZone[];
-  /** Spools in this location not assigned to any zone (location-detail endpoint). */
-  spools?: Spool[];
+  /** Spool join records in this location not assigned to any zone. */
+  spools?: StorageLocationSpool[];
   createdAt?: string;
   updatedAt?: string;
   [key: string]: unknown;

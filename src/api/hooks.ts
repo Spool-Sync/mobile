@@ -583,6 +583,23 @@ export function useDeleteZone(): UseMutationResult<
   });
 }
 
+/**
+ * Delete a storage location. Any spools linked to it are detached server-side
+ * (the spools themselves are kept); zones are removed.
+ */
+export function useDeleteStorageLocation(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (locationId) => {
+      await apiClient.delete(`/storage-locations/${locationId}`);
+    },
+    onSuccess: (_data, locationId) => {
+      qc.removeQueries({ queryKey: queryKeys.storageLocations.detail(locationId) });
+      qc.invalidateQueries({ queryKey: queryKeys.storageLocations() });
+    },
+  });
+}
+
 // ---- Orders --------------------------------------------------------------
 
 export function useOrders(status?: OrderStatus): UseQueryResult<Order[], ApiError> {

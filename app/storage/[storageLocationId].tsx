@@ -21,6 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   useCreateZone,
+  useDeleteStorageLocation,
   useDeleteZone,
   useRemoveSpoolFromZone,
   useStorageLocationDetail,
@@ -94,6 +95,7 @@ type ZoneDialogState =
   | { kind: 'edit'; zone: StorageZone }
   | { kind: 'delete'; zone: StorageZone }
   | { kind: 'remove-spool'; zone: StorageZone; spool: Spool }
+  | { kind: 'delete-location' }
   | null;
 
 export default function StorageLocationDetailScreen() {
@@ -109,6 +111,9 @@ export default function StorageLocationDetailScreen() {
   const updateZone = useUpdateZone();
   const deleteZone = useDeleteZone();
   const removeSpool = useRemoveSpoolFromZone();
+  const deleteLocation = useDeleteStorageLocation();
+
+  const [menuVisible, setMenuVisible] = useState(false);
 
   const [search, setSearch] = useState('');
   const [material, setMaterial] = useState<string | null>(null);
@@ -122,13 +127,14 @@ export default function StorageLocationDetailScreen() {
   const [snack, setSnack] = useState<string | null>(null);
 
   const zones = location?.zones ?? [];
-  const unzoned = location?.spools ?? [];
+  // The endpoint returns join records ({ spool, zone }); unwrap to real spools.
+  const unzoned: Spool[] = (location?.spools ?? []).map((j) => j.spool).filter(Boolean);
 
   // Build material/brand filter options from every spool in the location.
   const { materials, brands } = useMemo(() => {
     const allSpools: Spool[] = [
       ...unzoned,
-      ...zones.flatMap((z) => z.spools ?? []),
+      ...zones.flatMap((z) => (z.spools ?? []).map((j) => j.spool).filter(Boolean)),
     ];
     const mats = new Set<string>();
     const brs = new Set<string>();
@@ -237,6 +243,20 @@ export default function StorageLocationDetailScreen() {
     );
   };
 
+  const confirmDeleteLocation = () => {
+    if (dialog?.kind !== 'delete-location') return;
+    deleteLocation.mutate(locationId, {
+      onSuccess: () => {
+        closeDialog();
+        router.back();
+      },
+      onError: (e) => {
+        showError(e);
+        closeDialog();
+      },
+    });
+  };
+
   if (error) {
     return (
       <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
@@ -254,10 +274,33 @@ export default function StorageLocationDetailScreen() {
   }
 
   const title = location.name || locationTypeLabel(location.type);
+  const locationSpoolCount = location.spools?.length ?? 0;
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
-      <Stack.Screen options={{ title }} />
+      <Stack.Screen
+        options={{
+          title,
+          headerRight: () => (
+            <Menu
+              visible={menuVisible}
+              onDismiss={() => setMenuVisible(false)}
+              anchor={
+                <IconButton icon="dots-vertical" onPress={() => setMenuVisible(true)} />
+              }
+            >
+              <Menu.Item
+                leadingIcon="delete"
+                title="Delete location"
+                onPress={() => {
+                  setMenuVisible(false);
+                  setDialog({ kind: 'delete-location' });
+                }}
+              />
+            </Menu>
+          ),
+        }}
+      />
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
@@ -500,6 +543,34 @@ export default function StorageLocationDetailScreen() {
           </Dialog.Actions>
         </Dialog>
 
+        {/* Delete location */}
+        <Dialog visible={dialog?.kind === 'delete-location'} onDismiss={closeDialog}>
+          <Dialog.Title>Delete location?</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium">
+              {locationSpoolCount > 0
+                ? `This location has ${locationSpoolCount} spool${
+                    locationSpoolCount === 1 ? '' : 's'
+                  }. Deleting it will remove ${
+                    locationSpoolCount === 1 ? 'it' : 'them'
+                  } from this location — the spool${
+                    locationSpoolCount === 1 ? '' : 's'
+                  } ${locationSpoolCount === 1 ? 'is' : 'are'} kept. This cannot be undone.`
+                : 'This location will be deleted. This cannot be undone.'}
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={closeDialog}>Cancel</Button>
+            <Button
+              textColor={theme.colors.error}
+              loading={deleteLocation.isPending}
+              onPress={confirmDeleteLocation}
+            >
+              Delete
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+
         {/* Remove spool from zone */}
         <Dialog visible={dialog?.kind === 'remove-spool'} onDismiss={closeDialog}>
           <Dialog.Title>Remove from section?</Dialog.Title>
@@ -576,7 +647,8 @@ function ZoneCard({
   onRemoveSpool: (spool: Spool) => void;
 }) {
   const theme = useAppTheme();
-  const spools = zone.spools ?? [];
+  // Zone spools come as join records ({ spool, zone }); unwrap to real spools.
+  const spools: Spool[] = (zone.spools ?? []).map((j) => j.spool).filter(Boolean);
   return (
     <Card mode="elevated">
       <Card.Content>
