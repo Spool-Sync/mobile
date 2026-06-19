@@ -135,7 +135,10 @@ export interface StorageLocationSpool {
   spoolId: string;
   storageLocationId?: string;
   zoneId?: string | null;
-  spool: Spool;
+  /** Present on the storage-location-detail endpoint (the linked spool). */
+  spool?: Spool;
+  /** Present on the spool endpoint (the location this spool sits in). */
+  storageLocation?: StorageLocation;
   zone?: { zoneId: string; name: string } | null;
   linkedAt?: string;
   [key: string]: unknown;
@@ -196,7 +199,7 @@ export interface Spool {
   // Relations (included by list/detail endpoints):
   filamentType?: FilamentType;
   spoolHolder?: SpoolHolder | null;
-  storageLocations?: StorageLocation[];
+  storageLocations?: StorageLocationSpool[];
 }
 
 /** A single weight-history datapoint for /spools/:spoolId/history */

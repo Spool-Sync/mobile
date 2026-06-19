@@ -135,7 +135,13 @@ export default function SpoolDetailScreen() {
           : theme.colors.error;
 
   const locationLabel =
-    spool.storageLocations?.map((l) => l.name).filter(Boolean).join(', ') || null;
+    spool.storageLocations
+      ?.map((l) => {
+        const loc = l.storageLocation?.name;
+        return loc && l.zone?.name ? `${loc} · ${l.zone.name}` : loc;
+      })
+      .filter(Boolean)
+      .join(', ') || null;
   const printerHolder = spool.spoolHolder;
 
   const closeDialog = () => setDialog(null);

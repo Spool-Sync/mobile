@@ -128,13 +128,17 @@ export default function StorageLocationDetailScreen() {
 
   const zones = location?.zones ?? [];
   // The endpoint returns join records ({ spool, zone }); unwrap to real spools.
-  const unzoned: Spool[] = (location?.spools ?? []).map((j) => j.spool).filter(Boolean);
+  const unzoned: Spool[] = (location?.spools ?? [])
+    .map((j) => j.spool)
+    .filter((s): s is Spool => !!s);
 
   // Build material/brand filter options from every spool in the location.
   const { materials, brands } = useMemo(() => {
     const allSpools: Spool[] = [
       ...unzoned,
-      ...zones.flatMap((z) => (z.spools ?? []).map((j) => j.spool).filter(Boolean)),
+      ...zones.flatMap((z) =>
+        (z.spools ?? []).map((j) => j.spool).filter((s): s is Spool => !!s),
+      ),
     ];
     const mats = new Set<string>();
     const brs = new Set<string>();
@@ -648,7 +652,9 @@ function ZoneCard({
 }) {
   const theme = useAppTheme();
   // Zone spools come as join records ({ spool, zone }); unwrap to real spools.
-  const spools: Spool[] = (zone.spools ?? []).map((j) => j.spool).filter(Boolean);
+  const spools: Spool[] = (zone.spools ?? [])
+    .map((j) => j.spool)
+    .filter((s): s is Spool => !!s);
   return (
     <Card mode="elevated">
       <Card.Content>
