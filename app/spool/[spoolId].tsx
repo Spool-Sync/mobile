@@ -36,6 +36,7 @@ import { OrderStatusChip } from '@/components/spools/OrderStatusChip';
 import { SpoolAssignSheet, type AssignMode } from '@/components/spools/SpoolAssignSheet';
 import { ErrorState } from '@/components/spools/StateViews';
 import { WeightHistoryList } from '@/components/spools/WeightHistoryList';
+import { useWriteOpenPrintTag } from '@/components/spools/writeOpenPrintTag';
 import {
   ORDER_STATUS_OPTIONS,
   formatDate,
@@ -68,6 +69,7 @@ export default function SpoolDetailScreen() {
   const refill = useRefill();
   const linkNfc = useLinkNfc();
   const deleteSpool = useDeleteSpool();
+  const writeTag = useWriteOpenPrintTag();
 
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [weightInput, setWeightInput] = useState('');
@@ -349,6 +351,19 @@ export default function SpoolDetailScreen() {
               }}
             >
               {spool.nfcTagId ? 'Re-link NFC tag' : 'Link NFC tag'}
+            </Button>
+            <Button
+              mode="outlined"
+              icon="nfc-tap"
+              loading={writeTag.writing}
+              disabled={writeTag.writing}
+              onPress={async () => {
+                setSnack('Hold your phone near the spool tag…');
+                const r = await writeTag.write(spool);
+                setSnack(r.message);
+              }}
+            >
+              Write OpenPrintTag
             </Button>
             {isSpent ? (
               <Button mode="outlined" icon="refresh" loading={refill.isPending} onPress={doRefill}>

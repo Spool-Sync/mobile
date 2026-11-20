@@ -1,5 +1,17 @@
+import { Platform } from 'react-native';
 import NfcManager, { Ndef, NfcTech, TagEvent } from 'react-native-nfc-manager';
-import { decodeMultiple } from 'cbor-x';
+import { Decoder } from 'cbor-x';
+
+import {
+  MAIN,
+  OPEN_PRINT_TAG_MIME,
+  buildOpenPrintTagPayload,
+  planLayout,
+  toCborValue,
+  type CborValue,
+  type ExistingOpenPrintTag,
+  type OpenPrintTagWriteData,
+} from './openPrintTagWriter';
 
 /**
  * ============================================================================
@@ -153,7 +165,12 @@ function hexStringToBytes(hex: string): number[] {
 //  Ported from frontend/src/utils/openPrintTag.js — keep field map in sync.
 // ============================================================================
 
-export const OPEN_PRINT_TAG_MIME = 'application/vnd.openprinttag';
+export { OPEN_PRINT_TAG_MIME };
+export type { OpenPrintTagWriteData };
+
+// Decode CBOR maps as Map with integer keys (not objects with string keys) so
+// tags can be merged and re-encoded without losing key types.
+const cbor = new Decoder({ mapsAsObjects: false, useRecords: false } as never);
 
 // material_type enum key -> abbreviation (from OpenPrintTag spec, main key 9).
 const MATERIAL_TYPES: Record<number, string> = {
@@ -216,7 +233,9 @@ function extractFields(main: CborMap, aux: CborMap | null): OpenPrintTagData {
   const brand = asString(get(main, 11)); // brand_name
   const materialName = asString(get(main, 10)); // material_name
   const matTypeKey = asNumber(get(main, 9)); // material_type enum
-  const materialType = matTypeKey != null ? (MATERIAL_TYPES[matTypeKey] ?? null) : null;
+  const materialType =
+    (matTypeKey != null ? (MATERIAL_TYPES[matTypeKey] ?? null) : null) ??
+    asString(get(main, 52)); // material_abbreviation fallback
 
   const colorBytes = get(main, 19) as ArrayLike<number> | undefined; // primary_color RGB(A)
   const colorHex = bytesToHex(colorBytes);
@@ -252,48 +271,72 @@ function extractFields(main: CborMap, aux: CborMap | null): OpenPrintTagData {
   };
 }
 
+interface OpenPrintTagRegions {
+  meta: Map<unknown, unknown>;
+  main: Map<unknown, unknown>;
+  aux: Map<unknown, unknown> | null;
+}
+
+/**
+ * Split an OpenPrintTag payload into its meta / main / aux CBOR maps.
+ * meta key 0 = main_region_offset, key 2 = aux_region_offset, both relative
+ * to the payload start. Returns null if the payload isn't OpenPrintTag CBOR.
+ */
+function decodeRegions(data: Uint8Array | number[]): OpenPrintTagRegions | null {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+
+  // The payload concatenates several CBOR items (meta + main + aux, plus zero
+  // padding). decode() throws unless the buffer is one value, so decode just
+  // the FIRST item at an offset and tolerate trailing bytes.
+  const decodeFirst = (b: Uint8Array): Map<unknown, unknown> | null => {
+    let first: unknown;
+    try {
+      cbor.decodeMultiple(b, (v: unknown) => {
+        first = v;
+        return false; // stop after the first item
+      });
+    } catch (err) {
+      if (first === undefined) throw err; // trailing padding after the item is fine
+    }
+    return first instanceof Map ? first : null;
+  };
+
+  const meta = decodeFirst(bytes);
+  if (!meta) return null;
+
+  const mainOffset = meta.get(0);
+  const auxOffset = meta.get(2);
+
+  let main: Map<unknown, unknown> | null = null;
+  if (typeof mainOffset === 'number') {
+    main = decodeFirst(bytes.slice(mainOffset));
+  } else {
+    // No explicit offset: the main section follows the meta section directly.
+    const items: unknown[] = [];
+    try {
+      cbor.decodeMultiple(bytes, (v: unknown) => {
+        items.push(v);
+        return items.length < 2;
+      });
+    } catch {
+      /* padding */
+    }
+    main = items[1] instanceof Map ? (items[1] as Map<unknown, unknown>) : null;
+  }
+  const aux = typeof auxOffset === 'number' ? decodeFirst(bytes.slice(auxOffset)) : null;
+
+  if (!main) return null;
+  return { meta, main, aux };
+}
+
 /**
  * Decode an OpenPrintTag payload (raw NDEF record bytes) into normalized fields.
- * Returns null on any failure. Mirrors the offset logic from the web util:
- * meta key 0 = main_region_offset, key 2 = aux_region_offset.
+ * Returns null on any failure.
  */
 export function parseOpenPrintTagPayload(data: Uint8Array | number[]): OpenPrintTagData | null {
   try {
-    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-
-    // The payload concatenates several CBOR items (meta + main + aux, plus any
-    // padding). cbor-x's decode() throws if the whole buffer isn't a single
-    // value, so decode just the FIRST item and tolerate trailing bytes.
-    const decodeFirst = (b: Uint8Array): CborMap | null => {
-      const items = decodeMultiple(b) as CborMap[] | undefined;
-      return items && items.length > 0 ? items[0] : null;
-    };
-
-    const meta = decodeFirst(bytes);
-    if (!meta) return null;
-
-    let main: CborMap | null = null;
-    let aux: CborMap | null = null;
-
-    const mainOffset = get(meta, 0); // main_region_offset (absolute, from payload start)
-    const auxOffset = get(meta, 2); // aux_region_offset
-
-    if (typeof mainOffset === 'number') {
-      main = decodeFirst(bytes.slice(mainOffset));
-      if (typeof auxOffset === 'number') {
-        aux = decodeFirst(bytes.slice(auxOffset));
-      }
-    } else {
-      // No explicit offsets: sections packed consecutively -> [meta, main, aux?]
-      const items = decodeMultiple(bytes) as CborMap[];
-      if (items && items.length >= 2) {
-        main = items[1];
-        aux = items[2] ?? null;
-      }
-    }
-
-    if (!main) return null;
-    return extractFields(main, aux);
+    const regions = decodeRegions(data);
+    return regions ? extractFields(regions.main, regions.aux) : null;
   } catch (err) {
     console.error('[OpenPrintTag] parse error:', err);
     return null;
@@ -324,5 +367,132 @@ function bytesToString(bytes: number[]): string {
     return Ndef.util.bytesToString(bytes);
   } catch {
     return String.fromCharCode(...bytes);
+  }
+}
+
+// ============================================================================
+//  OpenPrintTag writer
+// ============================================================================
+
+export interface WriteOpenPrintTagOptions {
+  /**
+   * Called with the tag UID before anything is written. Throw to abort, e.g.
+   * when the tag is linked to a different spool.
+   */
+  beforeWrite?: (uid: string) => Promise<void> | void;
+}
+
+export interface WriteOpenPrintTagResult {
+  uid: string;
+  /** Bytes written (whole NDEF message). */
+  bytesWritten: number;
+  /** True when an existing OpenPrintTag record was updated in place. */
+  updatedExisting: boolean;
+}
+
+type RawRecord = { tnf: number; type: number[] | string; id?: number[] | string; payload: number[] };
+
+function isOpenPrintTagRecord(r: RawRecord): boolean {
+  if (r.tnf !== Ndef.TNF_MIME_MEDIA) return false;
+  const t = typeof r.type === 'string' ? r.type : bytesToString(r.type);
+  return t === OPEN_PRINT_TAG_MIME;
+}
+
+function asMap(v: Map<unknown, unknown> | null): Map<number | string, CborValue> | null {
+  return v ? (toCborValue(v) as Map<number | string, CborValue>) : null;
+}
+
+/**
+ * Tap a tag and write the spool's data as an OpenPrintTag record.
+ *
+ * - Keeps any other NDEF records on the tag, and keeps OpenPrintTag fields
+ *   this app doesn't manage (the spec requires unknown keys be preserved).
+ * - Refuses tags whose OpenPrintTag data is marked write-protected.
+ * - On Android, blank tags without NDEF are formatted on the fly.
+ */
+export async function writeOpenPrintTag(
+  data: OpenPrintTagWriteData,
+  opts: WriteOpenPrintTagOptions = {},
+): Promise<WriteOpenPrintTagResult> {
+  await ensureStarted();
+  try {
+    // NdefFormatable (blank, never-formatted tags) only exists on Android.
+    const techs =
+      Platform.OS === 'android' ? [NfcTech.Ndef, NfcTech.NdefFormatable] : [NfcTech.Ndef];
+    const tech = await NfcManager.requestTechnology(techs, {
+      alertMessage: 'Hold your phone near the spool tag',
+    });
+
+    const tag = await NfcManager.getTag();
+    if (!tag) throw new Error('No NFC tag detected');
+    const idBytes = tagIdBytes(tag);
+    if (!idBytes) throw new Error('NFC tag has no readable identifier');
+    const uid = formatUid(idBytes);
+
+    await opts.beforeWrite?.(uid);
+
+    const records = ((tag.ndefMessage ?? []) as unknown as RawRecord[]).slice();
+    const optIndex = records.findIndex(isOpenPrintTagRecord);
+
+    let existing: ExistingOpenPrintTag | null = null;
+    if (optIndex >= 0) {
+      const regions = decodeRegions(records[optIndex].payload);
+      if (regions) {
+        const wp = regions.main.get(MAIN.writeProtection);
+        if (typeof wp === 'number' && wp !== 0) {
+          throw new Error('This tag is write-protected (OpenPrintTag write_protection is set)');
+        }
+        existing = { main: asMap(regions.main)!, aux: asMap(regions.aux) };
+      }
+    }
+
+    // Largest NDEF message the tag accepts (Android: maxSize; iOS: status).
+    let capacity = tag.maxSize;
+    if (!capacity && tech === NfcTech.Ndef) {
+      capacity = await NfcManager.ndefHandler
+        .getNdefStatus()
+        .then((s) => s.capacity)
+        .catch(() => undefined);
+    }
+
+    // Fill the tag like the reference initializer so the printer can update
+    // the aux region in place. Unknown capacity (blank tag being formatted)
+    // falls back to a compact payload.
+    const recordSize = (r: RawRecord) => Ndef.encodeMessage([r] as never)?.length ?? 0;
+    const before = optIndex >= 0 ? records.slice(0, optIndex) : records;
+    const after = optIndex >= 0 ? records.slice(optIndex + 1) : [];
+    const isNfcV =
+      (tag.techTypes ?? []).some((t) => t.includes('NfcV')) || /15693/i.test(tag.type ?? '');
+    const layout = capacity
+      ? planLayout({
+          capacity,
+          otherRecordsBefore: before.reduce((n, r) => n + recordSize(r), 0),
+          otherRecordsAfter: after.reduce((n, r) => n + recordSize(r), 0),
+          ccSize: isNfcV ? 4 : 0,
+        })
+      : null;
+
+    const payload = buildOpenPrintTagPayload(data, existing, layout);
+    const record = Ndef.record(Ndef.TNF_MIME_MEDIA, OPEN_PRINT_TAG_MIME, [], Array.from(payload));
+    const message = [...before, record as unknown as RawRecord, ...after];
+
+    const bytes = Ndef.encodeMessage(message as never);
+    if (!bytes) throw new Error('Failed to encode NDEF message');
+    if (capacity && bytes.length > capacity) {
+      throw new Error(
+        `Tag too small: needs ${bytes.length} B, tag holds ${capacity} B. Use an ICODE SLIX2 or NTAG215/216 tag.`,
+      );
+    }
+
+    if (tech === NfcTech.NdefFormatable) {
+      await NfcManager.ndefFormatableHandlerAndroid.formatNdef(bytes);
+    } else {
+      await NfcManager.ndefHandler.writeNdefMessage(bytes);
+    }
+    NfcManager.setAlertMessageIOS?.('Tag written')?.catch?.(() => undefined);
+
+    return { uid, bytesWritten: bytes.length, updatedExisting: existing != null };
+  } finally {
+    NfcManager.cancelTechnologyRequest().catch(() => undefined);
   }
 }

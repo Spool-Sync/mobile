@@ -42,7 +42,7 @@
       [
         "react-native-nfc-manager",
         {
-          "nfcPermission": "SpoolSync uses NFC to scan filament spool tags.",
+          "nfcPermission": "SpoolSync uses NFC to scan and write filament spool tags.",
           "selectIdentifiers": [],
           "systemCodes": []
         }
