@@ -101,6 +101,41 @@ export interface TuneState {
 
 export type UpdateTuneRequest = Partial<TuneState>;
 
+/** Per-printer firmware update availability (GET /printers/firmware/updates), keyed by printerId. */
+export interface FirmwareUpdateStatus {
+  model: string | null;
+  currentVersion: string | null;
+  latestVersion: string | null;
+  /** A newer build than the installed one exists and this printer can take it. */
+  updateAvailable: boolean;
+  /** Custom-firmware printer with a live connection — an OTA push can start now. */
+  canUpdate: boolean;
+}
+
+export type FirmwareUpdatesMap = Record<string, FirmwareUpdateStatus>;
+
+/** One publishable firmware build for a model. */
+export interface FirmwareVersion {
+  version: string;
+  url: string;
+  size: number | null;
+  built_at: string | null;
+  /** True when this build matches the printer's currently-installed version. */
+  isCurrent: boolean;
+}
+
+/** Available firmware versions for one printer (GET /printers/:id/firmware/available). */
+export interface FirmwareAvailable {
+  model: string | null;
+  currentVersion: string | null;
+  connectMode?: string;
+  /** Whether an OTA update can be started right now (live + custom firmware). */
+  canUpdate: boolean;
+  /** When canUpdate is false, why. */
+  reason: string | null;
+  versions: FirmwareVersion[];
+}
+
 /** Generic "queued for execution within 30s" acknowledgement from motion/filament commands. */
 export interface QueuedActionResponse {
   queued: boolean;

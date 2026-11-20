@@ -37,6 +37,9 @@ export const queryKeys = {
     all: () => ['printers'] as const,
     detail: (printerId: string) => ['printers', 'detail', printerId] as const,
     tune: (printerId: string) => ['printers', 'tune', printerId] as const,
+    firmwareUpdates: () => ['printers', 'firmware-updates'] as const,
+    firmwareAvailable: (printerId: string) =>
+      ['printers', 'firmware-available', printerId] as const,
   }),
 
   storageLocations: Object.assign(() => ['storage-locations'] as const, {

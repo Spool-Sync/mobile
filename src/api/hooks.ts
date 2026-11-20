@@ -21,6 +21,8 @@ import type {
   CreateZoneRequest,
   Esp32Device,
   FilamentType,
+  FirmwareAvailable,
+  FirmwareUpdatesMap,
   IntegrationInstallResponse,
   IntegrationStatusResponse,
   IntegrationType,
@@ -879,6 +881,59 @@ export function useApplyTune(): UseMutationResult<
     onSuccess: (_data, { printerId }) => {
       qc.invalidateQueries({ queryKey: queryKeys.printers.tune(printerId) });
       invalidatePrinterDetail(qc, printerId);
+    },
+  });
+}
+
+// ---- Firmware over-the-air updates ----------------------------------------
+
+/**
+ * Fleet-wide firmware update status, keyed by printerId — backs the
+ * "update available" badge on the printers list. Backed by a 10-minute CDN
+ * manifest cache server-side, so it can poll cheaply.
+ */
+export function useFirmwareUpdates(): UseQueryResult<FirmwareUpdatesMap, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.printers.firmwareUpdates(),
+    staleTime: 60 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<FirmwareUpdatesMap>('/printers/firmware/updates');
+      return data;
+    },
+  });
+}
+
+/** Available firmware versions for one printer's model, newest-first. */
+export function useFirmwareAvailable(
+  printerId: string | undefined,
+): UseQueryResult<FirmwareAvailable, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.printers.firmwareAvailable(printerId ?? ''),
+    enabled: !!printerId,
+    staleTime: 30 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<FirmwareAvailable>(
+        `/printers/${printerId}/firmware/available`,
+      );
+      return data;
+    },
+  });
+}
+
+/**
+ * Start an OTA update: the backend pushes the chosen .bbf over the websocket
+ * and flashes it. Returns 202 immediately; progress arrives over sockets
+ * (printer:firmware_*). Refused (409) if the printer is busy or disconnected.
+ */
+export function useUpdateFirmware(): UseMutationResult<
+  { started: boolean; model: string; version: string; size: number },
+  ApiError,
+  { printerId: string; version: string }
+> {
+  return useMutation({
+    mutationFn: async ({ printerId, version }) => {
+      const { data } = await apiClient.post(`/printers/${printerId}/firmware/update`, { version });
+      return data;
     },
   });
 }

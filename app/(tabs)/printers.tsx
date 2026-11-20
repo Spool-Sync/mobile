@@ -4,13 +4,15 @@ import { FlatList, StyleSheet, View } from 'react-native';
 import { ActivityIndicator } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { usePrinters } from '@/api/hooks';
+import { useFirmwareUpdates, usePrinters } from '@/api/hooks';
 import { PrinterCard } from '@/components/printers/PrinterCard';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
 
 export default function PrintersScreen() {
   const router = useRouter();
   const { data, isLoading, isFetching, error, refetch } = usePrinters();
+  // Firmware badges, keyed by printerId. Non-blocking: a failure just hides badges.
+  const { data: firmwareUpdates } = useFirmwareUpdates();
   const items = data ?? [];
 
   return (
@@ -28,7 +30,11 @@ export default function PrintersScreen() {
           data={items}
           keyExtractor={(p) => p.printerId}
           renderItem={({ item }) => (
-            <PrinterCard printer={item} onPress={() => router.push(`/printer/${item.printerId}`)} />
+            <PrinterCard
+              printer={item}
+              updateAvailable={firmwareUpdates?.[item.printerId]?.updateAvailable ?? false}
+              onPress={() => router.push(`/printer/${item.printerId}`)}
+            />
           )}
           contentContainerStyle={styles.listContent}
           onRefresh={() => refetch()}

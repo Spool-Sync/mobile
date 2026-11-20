@@ -28,6 +28,8 @@ import {
   useFilamentDialogResponse,
   useFilamentLoad,
   useFilamentUnload,
+  useFirmwareAvailable,
+  useFirmwareUpdates,
   useHomeAxes,
   useMoveAxis,
   useParkTool,
@@ -39,9 +41,11 @@ import {
   useSpools,
   useStopJob,
   useTuneState,
+  useUpdateFirmware,
 } from '@/api/hooks';
 import type { ApiError } from '@/lib/apiClient';
 import type { Printer, SpoolHolder, Spool } from '@/types';
+import { subscribePrinterFirmware, type FirmwareProgress } from '@/lib/socket';
 import { useAuth } from '@/auth/AuthContext';
 import { API_PATH } from '@/lib/config';
 import { ColorSwatch } from '@/components/spools/ColorSwatch';
@@ -109,15 +113,19 @@ function hasFeature(printer: Printer, feature: string): boolean {
 type ConfirmKind = 'stop' | null;
 
 export default function PrinterDetailScreen() {
-  const { printerId } = useLocalSearchParams<{ printerId: string }>();
+  const { printerId, firmware } = useLocalSearchParams<{ printerId: string; firmware?: string }>();
   const theme = useAppTheme();
   const id = printerId ?? '';
 
   const { data: printer, isLoading, error, refetch } = usePrinter(printerId);
+  const { data: firmwareUpdates } = useFirmwareUpdates();
+  const updateAvailable = firmwareUpdates?.[id]?.updateAvailable ?? false;
 
   const [snack, setSnack] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind>(null);
   const [tuneOpen, setTuneOpen] = useState(false);
+  // Open the firmware version switcher automatically when deep-linked (?firmware=1).
+  const [firmwareOpen, setFirmwareOpen] = useState(firmware === '1');
   const [pickerHolder, setPickerHolder] = useState<SpoolHolder | null>(null);
   const [motionError, setMotionError] = useState<string | null>(null);
 
@@ -161,7 +169,27 @@ export default function PrinterDetailScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
-      <Stack.Screen options={{ title: printer.name }} />
+      <Stack.Screen
+        options={{
+          title: printer.name,
+          // Firmware version switcher / OTA. Badge dot when a newer build is out.
+          headerRight: isConnectServer
+            ? () => (
+                <View>
+                  <IconButton
+                    icon="flash"
+                    size={22}
+                    onPress={() => setFirmwareOpen(true)}
+                    accessibilityLabel="Firmware update"
+                  />
+                  {updateAvailable ? (
+                    <View style={[styles.headerBadge, { backgroundColor: theme.colors.primary }]} />
+                  ) : null}
+                </View>
+              )
+            : undefined,
+        }}
+      />
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={undefined}
@@ -295,6 +323,17 @@ export default function PrinterDetailScreen() {
         visible={tuneOpen}
         printerId={id}
         onDismiss={() => setTuneOpen(false)}
+        onError={showError}
+        onResult={setSnack}
+      />
+
+      {/* Firmware version switcher / OTA */}
+      <FirmwareModal
+        visible={firmwareOpen}
+        printerId={id}
+        printerName={printer.name}
+        installedVersion={printer.connectionDetails?.firmwareVersion}
+        onDismiss={() => setFirmwareOpen(false)}
         onError={showError}
         onResult={setSnack}
       />
@@ -1184,6 +1223,166 @@ function SpoolPickerModal({
 }
 
 /* -------------------------------------------------------------------------- */
+/* Firmware version switcher / OTA                                            */
+/* -------------------------------------------------------------------------- */
+
+function FirmwareModal({
+  visible,
+  printerId,
+  printerName,
+  installedVersion,
+  onDismiss,
+  onError,
+  onResult,
+}: {
+  visible: boolean;
+  printerId: string;
+  printerName: string;
+  installedVersion?: string;
+  onDismiss: () => void;
+  onError: (e: ApiError) => void;
+  onResult: (m: string) => void;
+}) {
+  const theme = useAppTheme();
+  const { data, isLoading } = useFirmwareAvailable(visible ? printerId : undefined);
+  const update = useUpdateFirmware();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [progress, setProgress] = useState<FirmwareProgress | null>(null);
+
+  const versions = useMemo(() => data?.versions ?? [], [data]);
+
+  // Default the selection to the newest non-installed build once versions load.
+  React.useEffect(() => {
+    if (visible && versions.length && selected == null) {
+      setSelected((versions.find((v) => !v.isCurrent) ?? versions[0]).version);
+    }
+    if (!visible) {
+      setSelected(null);
+      setProgress(null);
+    }
+  }, [visible, versions, selected]);
+
+  // Live push/flash progress over the socket (backend emits printer:firmware_*).
+  React.useEffect(() => {
+    if (!visible) return undefined;
+    return subscribePrinterFirmware(printerId, setProgress);
+  }, [visible, printerId]);
+
+  const selectedIsCurrent = versions.find((v) => v.version === selected)?.isCurrent ?? false;
+  const busy = update.isPending || (!!progress && progress.state !== 'error');
+
+  const onUpdate = () => {
+    if (!selected) return;
+    setProgress({ printerId, version: selected, state: 'pushing', progress: 0 });
+    update.mutate(
+      { printerId, version: selected },
+      {
+        onSuccess: () => onResult(`Pushing firmware ${selected} to ${printerName}…`),
+        onError: (e) => {
+          setProgress(null);
+          onError(e);
+        },
+      },
+    );
+  };
+
+  return (
+    <Portal>
+      <Modal
+        visible={visible}
+        onDismiss={busy ? undefined : onDismiss}
+        contentContainerStyle={[styles.modal, { backgroundColor: theme.colors.elevation.level3 }]}
+      >
+        <Text variant="titleMedium" style={styles.modalTitle}>
+          Firmware
+        </Text>
+        <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            Installed: {installedVersion || 'Unknown'}
+            {data?.model ? ` · ${data.model}` : ''}
+          </Text>
+        </View>
+        <Divider />
+
+        {/* Push / flash in progress */}
+        {progress && progress.state !== 'error' ? (
+          <View style={styles.modalBody}>
+            <Text variant="bodyMedium">
+              {progress.state === 'flashing'
+                ? 'Flashing — the printer will reboot…'
+                : `Pushing ${progress.version ?? ''} (${progress.progress ?? 0}%)`}
+            </Text>
+            <ProgressBar
+              indeterminate={progress.state === 'flashing'}
+              progress={(progress.progress ?? 0) / 100}
+              color={theme.colors.primary}
+            />
+          </View>
+        ) : isLoading ? (
+          <ActivityIndicator style={{ marginVertical: 32 }} />
+        ) : !data?.canUpdate && data?.reason ? (
+          <View style={styles.modalBody}>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+              {data.reason}
+            </Text>
+          </View>
+        ) : versions.length === 0 ? (
+          <View style={styles.modalBody}>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+              No firmware versions have been published for this model yet.
+            </Text>
+          </View>
+        ) : (
+          <ScrollView style={{ maxHeight: 340 }}>
+            {versions.map((v) => (
+              <List.Item
+                key={v.version}
+                title={v.isCurrent ? `${v.version} (installed)` : v.version}
+                description={v.built_at ? new Date(v.built_at).toLocaleDateString() : undefined}
+                left={() => (
+                  <View style={{ justifyContent: 'center', paddingLeft: 12 }}>
+                    <Icon
+                      source={
+                        v.version === selected ? 'radiobox-marked' : 'radiobox-blank'
+                      }
+                      size={22}
+                      color={v.version === selected ? theme.colors.primary : theme.colors.onSurfaceVariant}
+                    />
+                  </View>
+                )}
+                onPress={() => setSelected(v.version)}
+              />
+            ))}
+          </ScrollView>
+        )}
+
+        {progress?.state === 'error' ? (
+          <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
+            <Text variant="bodySmall" style={{ color: theme.colors.error }}>
+              {progress.message || 'Firmware update failed'}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.modalActions}>
+          <Button onPress={onDismiss} disabled={busy}>
+            Close
+          </Button>
+          <Button
+            mode="contained"
+            loading={update.isPending}
+            disabled={!data?.canUpdate || !selected || selectedIsCurrent || busy}
+            onPress={onUpdate}
+          >
+            Update &amp; flash
+          </Button>
+        </View>
+      </Modal>
+    </Portal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Small bits                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -1222,6 +1421,14 @@ const styles = StyleSheet.create({
 
   wrapActions: { flexWrap: 'wrap', gap: 8, justifyContent: 'flex-start' },
 
+  headerBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
   modal: { marginHorizontal: 20, borderRadius: 20, paddingVertical: 16 },
   modalTitle: { paddingHorizontal: 20, paddingBottom: 10 },
   modalBody: { paddingHorizontal: 20, gap: 20 },

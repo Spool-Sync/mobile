@@ -67,10 +67,12 @@ function formatDuration(seconds?: number): string | null {
 interface PrinterCardProps {
   printer: Printer;
   onPress?: () => void;
+  /** Show a "firmware update available" badge (from the fleet firmware-updates feed). */
+  updateAvailable?: boolean;
 }
 
 /** Shared printer card: camera hero + status, current job progress, loaded spools. */
-function PrinterCardComponent({ printer, onPress }: PrinterCardProps) {
+function PrinterCardComponent({ printer, onPress, updateAvailable }: PrinterCardProps) {
   const theme = useAppTheme();
   const poster = usePrinterPoster(printer.printerId, printer.cameraUrl);
   const live = usePrinterCamera(printer.printerId, printer.cameraUrl);
@@ -149,9 +151,14 @@ function PrinterCardComponent({ printer, onPress }: PrinterCardProps) {
       {/* Footer */}
       <Card.Content style={styles.footer}>
         <View style={{ flex: 1 }}>
-          <Text variant="titleMedium" numberOfLines={1}>
-            {printer.name}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text variant="titleMedium" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {printer.name}
+            </Text>
+            {updateAvailable ? (
+              <Icon source="cloud-download-outline" size={18} color={theme.colors.primary} />
+            ) : null}
+          </View>
           <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} numberOfLines={1}>
             {printer.type || '—'}
           </Text>
@@ -225,6 +232,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 12,
   },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   spools: { flexDirection: 'row', gap: 4 },
   spoolDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 },
 });

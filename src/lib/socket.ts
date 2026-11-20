@@ -91,6 +91,49 @@ export function subscribePrinterCamera(
   };
 }
 
+export type FirmwareProgressState = 'pushing' | 'flashing' | 'error';
+
+export interface FirmwareProgress {
+  printerId: string;
+  version?: string;
+  model?: string;
+  state: FirmwareProgressState;
+  progress?: number;
+  sent?: number;
+  total?: number;
+  message?: string;
+}
+
+/**
+ * Subscribe to a printer's live firmware-update progress. The backend broadcasts
+ * printer:firmware_{progress,flashing,error} with { printerId, version, ... };
+ * we filter to this printer client-side (mirrors the web store handlers). Call
+ * the returned function to stop.
+ */
+export function subscribePrinterFirmware(
+  printerId: string,
+  onProgress: (p: FirmwareProgress) => void,
+): () => void {
+  if (!socket || !printerId) return () => {};
+  const s = socket;
+  const forward =
+    (state: FirmwareProgressState) =>
+    (d: Omit<FirmwareProgress, 'state'> & { printerId?: string }) => {
+      if (d?.printerId === printerId) onProgress({ ...d, printerId, state });
+    };
+  const onPush = forward('pushing');
+  const onFlash = forward('flashing');
+  const onError = forward('error');
+  s.on('printer:firmware_progress', onPush);
+  s.on('printer:firmware_flashing', onFlash);
+  s.on('printer:firmware_error', onError);
+  return () => {
+    s.off('printer:firmware_progress', onPush);
+    s.off('printer:firmware_flashing', onFlash);
+    s.off('printer:firmware_error', onError);
+  };
+}
+
 export interface IngestUpdate {
   spoolHolderId: string;
   nfcTagId: string | null;
