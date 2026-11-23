@@ -376,10 +376,109 @@ export function buildOpenPrintTagPayload(
   existing?: ExistingOpenPrintTag | null,
   layout?: OpenPrintTagLayout | null,
 ): Uint8Array {
+  return buildOpenPrintTagPayloadDetailed(data, existing, layout).payload;
+}
+
+class TagTooSmallError extends Error {
+  readonly need: number;
+  readonly have: number;
+  constructor(need: number, have: number) {
+    super(`Tag too small: OpenPrintTag data needs ~${need} B, tag has ${have} B`);
+    this.need = need;
+    this.have = have;
+  }
+}
+
+/** Minimum aux allocation allowed by the spec (used when space is tight). */
+const AUX_REGION_MIN_BYTES = 16;
+
+/**
+ * Fields dropped, in order, when the data does not fit a small tag (e.g. a
+ * 112 B ICODE SLIX). Each step only removes something the printer can live
+ * without; material_class, material_type, actual_netto_full_weight and the
+ * aux region (consumed_weight) are always kept so usage tracking still works.
+ */
+function shortenName(m: Map<number | string, CborValue>, max: number): boolean {
+  const n = m.get(MAIN.materialName);
+  if (typeof n !== 'string' || new TextEncoder().encode(n).length <= max) return false;
+  m.set(MAIN.materialName, truncateUtf8(n, max).trimEnd());
+  return true;
+}
+
+const COMPACT_STEPS: { label: string; apply: (main: Map<number | string, CborValue>) => boolean }[] = [
+  {
+    label: 'nominal_netto_full_weight (same as actual)',
+    apply: (m) => m.get(MAIN.nominalNettoFullWeight) === m.get(MAIN.actualNettoFullWeight) && m.delete(MAIN.nominalNettoFullWeight),
+  },
+  {
+    label: 'filament_diameter (1.75 mm is the default)',
+    apply: (m) => Math.abs(Number(m.get(MAIN.filamentDiameter)) - 1.75) < 1e-6 && m.delete(MAIN.filamentDiameter),
+  },
+  { label: 'aux region 32 → 16 B', apply: () => true },
+  {
+    label: 'bed temperatures',
+    apply: (m) => [m.delete(MAIN.minBedTemperature), m.delete(MAIN.maxBedTemperature)].some(Boolean),
+  },
+  {
+    label: 'print temperatures',
+    apply: (m) => [m.delete(MAIN.minPrintTemperature), m.delete(MAIN.maxPrintTemperature)].some(Boolean),
+  },
+  { label: 'empty_container_weight', apply: (m) => m.delete(MAIN.emptyContainerWeight) },
+  { label: 'density', apply: (m) => m.delete(MAIN.density) },
+  { label: 'material_name shortened', apply: (m) => shortenName(m, 16) },
+  { label: 'primary_color', apply: (m) => m.delete(MAIN.primaryColor) },
+  { label: 'brand_name', apply: (m) => m.delete(MAIN.brandName) },
+  { label: 'material_name shortened further', apply: (m) => shortenName(m, 8) },
+];
+
+/**
+ * Like buildOpenPrintTagPayload, but also reports which fields had to be
+ * omitted to fit a small tag (empty when everything fit).
+ */
+export function buildOpenPrintTagPayloadDetailed(
+  data: OpenPrintTagWriteData,
+  existing?: ExistingOpenPrintTag | null,
+  layout?: OpenPrintTagLayout | null,
+): { payload: Uint8Array; omitted: string[] } {
+  const main = buildMainMap(data, existing?.main);
+  const aux = buildAuxMap(data, existing?.aux);
+  const omitted: string[] = [];
+  let auxMin = AUX_REGION_BYTES;
+
+  try {
+    return { payload: assemblePayload(main, aux, layout, auxMin), omitted };
+  } catch (e) {
+    if (!(e instanceof TagTooSmallError) || !layout) throw e;
+    let last: TagTooSmallError = e;
+    for (const step of COMPACT_STEPS) {
+      const changed = step.label.startsWith('aux region')
+        ? auxMin !== AUX_REGION_MIN_BYTES && ((auxMin = AUX_REGION_MIN_BYTES), true)
+        : step.apply(main);
+      if (!changed) continue;
+      omitted.push(step.label);
+      try {
+        return { payload: assemblePayload(main, aux, layout, auxMin), omitted };
+      } catch (e2) {
+        if (!(e2 instanceof TagTooSmallError)) throw e2;
+        last = e2;
+      }
+    }
+    throw new Error(
+      `${last.message} even in compact form. Use a bigger tag (ICODE SLIX2 or NTAG215/216).`,
+    );
+  }
+}
+
+function assemblePayload(
+  main: Map<number | string, CborValue>,
+  aux: Map<number | string, CborValue>,
+  layout: OpenPrintTagLayout | null | undefined,
+  auxMinBytes: number,
+): Uint8Array {
   // Main and aux use indefinite-length root maps, like the reference writer;
   // the meta section is definite (it is never updated in place).
-  const mainBytes = cborEncode(buildMainMap(data, existing?.main), { indefinite: true });
-  const auxBytes = cborEncode(buildAuxMap(data, existing?.aux), { indefinite: true });
+  const mainBytes = cborEncode(main, { indefinite: true });
+  const auxBytes = cborEncode(aux, { indefinite: true });
 
   if (mainBytes.length > MAX_SECTION_BYTES) {
     throw new Error(`OpenPrintTag main region too large (${mainBytes.length} B > 512 B)`);
@@ -387,7 +486,7 @@ export function buildOpenPrintTagPayload(
   if (auxBytes.length > MAX_SECTION_BYTES) {
     throw new Error(`OpenPrintTag aux region too large (${auxBytes.length} B > 512 B)`);
   }
-  const auxAlloc = Math.max(AUX_REGION_BYTES, auxBytes.length);
+  const auxAlloc = Math.max(auxMinBytes, auxBytes.length);
 
   // The main region follows the meta section directly, so meta only needs
   // aux_region_offset (main_region_offset is implied), as in the reference.
@@ -415,8 +514,7 @@ export function buildOpenPrintTagPayload(
 
   const metaBytes = encodeMeta(auxOffset);
   if (metaBytes.length + mainBytes.length > auxOffset || auxOffset < 0) {
-    const need = metaBytes.length + mainBytes.length + auxAlloc;
-    throw new Error(`Tag too small: OpenPrintTag data needs ~${need} B, tag has ${total} B`);
+    throw new TagTooSmallError(metaBytes.length + mainBytes.length + auxAlloc, total);
   }
 
   const out = new Uint8Array(total); // zero-filled: padding and spare aux space are zeros

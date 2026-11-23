@@ -5,7 +5,7 @@ import { Decoder } from 'cbor-x';
 import {
   MAIN,
   OPEN_PRINT_TAG_MIME,
-  buildOpenPrintTagPayload,
+  buildOpenPrintTagPayloadDetailed,
   planLayout,
   toCborValue,
   type CborValue,
@@ -410,6 +410,8 @@ export interface WriteOpenPrintTagResult {
   bytesWritten: number;
   /** True when an existing OpenPrintTag record was updated in place. */
   updatedExisting: boolean;
+  /** Fields left out to fit a small tag (empty when everything fit). */
+  omitted: string[];
 }
 
 type RawRecord = { tnf: number; type: number[] | string; id?: number[] | string; payload: number[] };
@@ -489,7 +491,7 @@ function planMessage(
   records: RawRecord[],
   capacity: number | null | undefined,
   ccSize: number,
-): { bytes: number[]; existing: ExistingOpenPrintTag | null } {
+): { bytes: number[]; existing: ExistingOpenPrintTag | null; omitted: string[] } {
   const optIndex = records.findIndex(isOpenPrintTagRecord);
   optLog('write: existing records', {
     records: records.map((r) => `${typeof r.type === 'string' ? r.type : bytesToString(r.type)}:${r.payload?.length ?? 0}B`),
@@ -526,7 +528,8 @@ function planMessage(
     : null;
   optLog('write: layout', { capacity, layout: layout ?? 'compact (capacity unknown)' });
 
-  const payload = buildOpenPrintTagPayload(data, existing, layout);
+  const { payload, omitted } = buildOpenPrintTagPayloadDetailed(data, existing, layout);
+  if (omitted.length) optLog('write: small tag, compacted', { omitted });
 
   // Self-check: never put data on a tag that the printer would reject.
   const check = inspectOpenPrintTag(payload);
@@ -545,7 +548,7 @@ function planMessage(
       `Tag too small: needs ${bytes.length} B, tag holds ${capacity} B. Use an ICODE SLIX2 or NTAG215/216 tag.`,
     );
   }
-  return { bytes, existing };
+  return { bytes, existing, omitted };
 }
 
 /**
@@ -586,7 +589,7 @@ export async function writeOpenPrintTag(
         throw new Error('This tag is locked (read-only) and cannot be written.');
       }
       const formatted = parsed.cc?.magic === 0xe1;
-      const { bytes, existing } = planMessage(data, decodeRecords(parsed.ndefMessage), type5Capacity(size), 4);
+      const { bytes, existing, omitted } = planMessage(data, decodeRecords(parsed.ndefMessage), type5Capacity(size), 4);
 
       const image = buildType5Image(bytes, size, formatted ? parsed.cc : null);
       const changed = changedBlocks(mem, image, info.blockSize);
@@ -611,7 +614,7 @@ export async function writeOpenPrintTag(
 
       NfcManager.setAlertMessageIOS?.('Tag written')?.catch?.(() => undefined);
       optLog('write: done', { uid, blocksWritten: changed.length, verified: true, updatedExisting: existing != null });
-      return { uid, bytesWritten: changed.length * info.blockSize, updatedExisting: existing != null };
+      return { uid, bytesWritten: changed.length * info.blockSize, updatedExisting: existing != null, omitted };
     }
 
     // ---- OS NDEF path (NTAG etc.) -------------------------------------------
@@ -631,7 +634,7 @@ export async function writeOpenPrintTag(
     }
 
     const records = ((tag.ndefMessage ?? []) as unknown as RawRecord[]).slice();
-    const { bytes, existing } = planMessage(data, records, capacity, 0);
+    const { bytes, existing, omitted } = planMessage(data, records, capacity, 0);
 
     optLog('write: writing', {
       ndefMessageBytes: bytes.length,
@@ -646,7 +649,7 @@ export async function writeOpenPrintTag(
     NfcManager.setAlertMessageIOS?.('Tag written')?.catch?.(() => undefined);
     optLog('write: done', { uid, bytesWritten: bytes.length, updatedExisting: existing != null });
 
-    return { uid, bytesWritten: bytes.length, updatedExisting: existing != null };
+    return { uid, bytesWritten: bytes.length, updatedExisting: existing != null, omitted };
   } catch (err) {
     optLogError('write', err, nfcErrorName(err));
     throw err;

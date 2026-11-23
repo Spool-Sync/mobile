@@ -87,11 +87,14 @@ export function useWriteOpenPrintTag() {
           },
         });
 
+        const note = result.omitted.length
+          ? ` Small tag — left out: ${result.omitted.map((o) => o.split(' (')[0]).join(', ')}.`
+          : '';
         if (result.uid !== spool.nfcTagId?.toLowerCase()) {
           await linkNfc.mutateAsync({ spoolId: spool.spoolId, body: { nfcTagId: result.uid } });
-          return { ok: true, message: `Tag written and linked (${result.uid}).` };
+          return { ok: true, message: `Tag written and linked (${result.uid}).${note}` };
         }
-        return { ok: true, message: 'OpenPrintTag written.' };
+        return { ok: true, message: `OpenPrintTag written.${note}` };
       } catch (err) {
         const raw = errorMessage(err);
         if (/cancel/i.test(raw)) return { ok: false, message: 'Write cancelled.' };
