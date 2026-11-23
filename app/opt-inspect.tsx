@@ -31,6 +31,7 @@ export default function OpenPrintTagInspectScreen() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [showHex, setShowHex] = useState(false);
+  const [showMem, setShowMem] = useState(false);
 
   const read = async () => {
     setError(null);
@@ -48,6 +49,7 @@ export default function OpenPrintTagInspectScreen() {
       }
       setResult({ tag, report, spool });
       setShowHex(false);
+      setShowMem(false);
     } catch (e) {
       const m = describeNfcError(e);
       setError(/cancel/i.test(m) ? null : m || 'Reading the tag failed.');
@@ -78,6 +80,21 @@ export default function OpenPrintTagInspectScreen() {
                 <Row label="UID" value={result.tag.uid} mono />
                 <Row label="Technology" value={result.tag.tech} />
                 <Row label="NDEF capacity" value={result.tag.capacity ? `${result.tag.capacity} B` : 'unknown'} />
+                {result.tag.nfcv ? (
+                  <>
+                    <Row
+                      label="Memory"
+                      value={`${result.tag.nfcv.blockCount} × ${result.tag.nfcv.blockSize} B blocks · data area ${result.tag.nfcv.dataArea} B`}
+                    />
+                    <Row label="Capability" value={result.tag.nfcv.cc} mono />
+                    {result.tag.nfcv.issues.map((m, n) => (
+                      <View key={`cc${n}`} style={styles.issue}>
+                        <Icon source="alert" size={18} color={theme.colors.warning} />
+                        <Text style={{ flex: 1 }}>{m}</Text>
+                      </View>
+                    ))}
+                  </>
+                ) : null}
                 {result.tag.records.map((r, i) => (
                   <Row key={i} label={`Record ${i + 1}`} value={`${r.type || `TNF ${r.tnf}`} · ${r.payloadLength} B`} />
                 ))}
@@ -93,6 +110,22 @@ export default function OpenPrintTagInspectScreen() {
                 </Card.Actions>
               ) : null}
             </Card>
+
+            {result.tag.nfcv ? (
+              <Card mode="elevated">
+                <Card.Title title={`Tag memory (${result.tag.nfcv.memory.length} B)`} />
+                <Card.Content>
+                  {showMem ? (
+                    <Text selectable style={styles.mono}>
+                      {toHex(result.tag.nfcv.memory)}
+                    </Text>
+                  ) : null}
+                </Card.Content>
+                <Card.Actions>
+                  <Button onPress={() => setShowMem((v) => !v)}>{showMem ? 'Hide memory' : 'Show memory'}</Button>
+                </Card.Actions>
+              </Card>
+            ) : null}
 
             {!result.report ? (
               <Card mode="elevated">

@@ -14,6 +14,16 @@ import {
 } from './openPrintTagWriter';
 import { inspectOpenPrintTag } from './openPrintTagInspect';
 import { optLog, optLogError, optLogHex, optLogReport } from './optLog';
+import { NfcV, type NfcVInfo } from './nfcv';
+import {
+  buildType5Image,
+  changedBlocks,
+  parseCapabilityContainer,
+  parseType5Memory,
+  type5Capacity,
+  type5DataSize,
+  type Type5Parse,
+} from './type5';
 
 /**
  * ============================================================================
@@ -414,13 +424,140 @@ function asMap(v: Map<unknown, unknown> | null): Map<number | string, CborValue>
   return v ? (toCborValue(v) as Map<number | string, CborValue>) : null;
 }
 
+/** Session techs: raw ISO 15693 first (SLIX2 etc.), then plain NDEF (NTAG…). */
+function sessionTechs(): NfcTech[] {
+  return Platform.OS === 'ios'
+    ? [NfcTech.Iso15693IOS, NfcTech.Ndef]
+    : [NfcTech.NfcV, NfcTech.Ndef, NfcTech.NdefFormatable];
+}
+
+const isRawNfcV = (tech: unknown) => tech === NfcTech.Iso15693IOS || tech === NfcTech.NfcV;
+
+interface NfcVMemory {
+  nfcv: NfcV;
+  info: NfcVInfo;
+  /** Data-area size we format/use (CC size if valid, else derived from the chip). */
+  size: number;
+  /** Raw memory from block 0, `size` bytes (rounded up to whole blocks). */
+  mem: Uint8Array;
+  parsed: Type5Parse;
+}
+
+async function readNfcVMemory(idBytes: number[], label: string): Promise<NfcVMemory> {
+  const nfcv = new NfcV(idBytes);
+  const info = await nfcv.getInfo();
+  const chipSize = type5DataSize(info.blockCount, info.blockSize);
+  // Read the CC first to learn the formatted size, then the data area.
+  const head = await nfcv.readBlocks(0, 1, info.blockSize);
+  const cc = parseCapabilityContainer(head);
+  const size =
+    cc && cc.magic === 0xe1 && cc.sizeBytes > 0 && cc.sizeBytes <= info.blockCount * info.blockSize
+      ? cc.sizeBytes
+      : chipSize;
+  const blocks = Math.ceil(size / info.blockSize);
+  const mem = await nfcv.readBlocks(0, blocks, info.blockSize);
+  const parsed = parseType5Memory(mem);
+  optLog(`${label}: nfc-v`, {
+    blockSize: info.blockSize,
+    blockCount: info.blockCount,
+    icReference: info.icReference,
+    cc: Array.from(mem.slice(0, 4), (b) => b.toString(16).padStart(2, '0')).join(' '),
+    dataArea: size,
+    ndefMessage: parsed.ndefMessage ? `${parsed.ndefMessage.length} B` : 'none',
+    issues: parsed.issues,
+  });
+  optLogHex(`${label}: tag memory`, mem);
+  return { nfcv, info, size, mem, parsed };
+}
+
+function decodeRecords(message: Uint8Array | null): RawRecord[] {
+  if (!message || message.length === 0) return [];
+  try {
+    return (Ndef.decodeMessage(Array.from(message)) ?? []) as unknown as RawRecord[];
+  } catch (err) {
+    optLogError('decode NDEF message', err);
+    return [];
+  }
+}
+
+/**
+ * Build the NDEF message to write: OpenPrintTag record merged over any
+ * existing one, other records kept in place, payload sized to `capacity`.
+ */
+function planMessage(
+  data: OpenPrintTagWriteData,
+  records: RawRecord[],
+  capacity: number | null | undefined,
+  ccSize: number,
+): { bytes: number[]; existing: ExistingOpenPrintTag | null } {
+  const optIndex = records.findIndex(isOpenPrintTagRecord);
+  optLog('write: existing records', {
+    records: records.map((r) => `${typeof r.type === 'string' ? r.type : bytesToString(r.type)}:${r.payload?.length ?? 0}B`),
+    openPrintTagIndex: optIndex,
+  });
+
+  let existing: ExistingOpenPrintTag | null = null;
+  if (optIndex >= 0) {
+    const old = Uint8Array.from(records[optIndex].payload);
+    optLogReport('write: existing OpenPrintTag', inspectOpenPrintTag(old));
+    optLogHex('write: existing payload', old);
+    const regions = decodeRegions(records[optIndex].payload);
+    if (regions) {
+      const wp = regions.main.get(MAIN.writeProtection);
+      if (typeof wp === 'number' && wp !== 0) {
+        throw new Error('This tag is write-protected (OpenPrintTag write_protection is set)');
+      }
+      existing = { main: asMap(regions.main)!, aux: asMap(regions.aux) };
+    }
+  }
+
+  // Fill the tag like the reference initializer so the printer can update
+  // the aux region in place. Unknown capacity falls back to a compact payload.
+  const recordSize = (r: RawRecord) => Ndef.encodeMessage([r] as never)?.length ?? 0;
+  const before = optIndex >= 0 ? records.slice(0, optIndex) : records;
+  const after = optIndex >= 0 ? records.slice(optIndex + 1) : [];
+  const layout = capacity
+    ? planLayout({
+        capacity,
+        otherRecordsBefore: before.reduce((n, r) => n + recordSize(r), 0),
+        otherRecordsAfter: after.reduce((n, r) => n + recordSize(r), 0),
+        ccSize,
+      })
+    : null;
+  optLog('write: layout', { capacity, layout: layout ?? 'compact (capacity unknown)' });
+
+  const payload = buildOpenPrintTagPayload(data, existing, layout);
+
+  // Self-check: never put data on a tag that the printer would reject.
+  const check = inspectOpenPrintTag(payload);
+  optLogReport('write: new OpenPrintTag', check);
+  optLogHex('write: new payload', payload);
+  const fatal = check.issues.filter((i) => i.severity === 'error');
+  if (fatal.length) {
+    throw new Error(`Refusing to write: ${fatal.map((i) => i.message).join(' ')}`);
+  }
+
+  const record = Ndef.record(Ndef.TNF_MIME_MEDIA, OPEN_PRINT_TAG_MIME, [], Array.from(payload));
+  const bytes = Ndef.encodeMessage([...before, record as unknown as RawRecord, ...after] as never);
+  if (!bytes) throw new Error('Failed to encode NDEF message');
+  if (capacity && bytes.length > capacity) {
+    throw new Error(
+      `Tag too small: needs ${bytes.length} B, tag holds ${capacity} B. Use an ICODE SLIX2 or NTAG215/216 tag.`,
+    );
+  }
+  return { bytes, existing };
+}
+
 /**
  * Tap a tag and write the spool's data as an OpenPrintTag record.
  *
- * - Keeps any other NDEF records on the tag, and keeps OpenPrintTag fields
- *   this app doesn't manage (the spec requires unknown keys be preserved).
- * - Refuses tags whose OpenPrintTag data is marked write-protected.
- * - On Android, blank tags without NDEF are formatted on the fly.
+ * - ISO 15693 tags (ICODE SLIX2, what Prusa uses) are written block by block
+ *   through raw ISO 15693 commands — CC, NDEF TLV, record, terminator — so it
+ *   works even when the OS NDEF stack calls the tag unsupported, and blank
+ *   tags get formatted (on iOS too). Written blocks are read back to verify.
+ * - Other tags (NTAG…) go through the OS NDEF API.
+ * - Keeps other NDEF records and OpenPrintTag fields this app doesn't manage.
+ * - Refuses read-only tags and OpenPrintTag write-protected data.
  */
 export async function writeOpenPrintTag(
   data: OpenPrintTagWriteData,
@@ -428,10 +565,7 @@ export async function writeOpenPrintTag(
 ): Promise<WriteOpenPrintTagResult> {
   await ensureStarted();
   try {
-    // NdefFormatable (blank, never-formatted tags) only exists on Android.
-    const techs =
-      Platform.OS === 'android' ? [NfcTech.Ndef, NfcTech.NdefFormatable] : [NfcTech.Ndef];
-    const tech = await NfcManager.requestTechnology(techs, {
+    const tech = await NfcManager.requestTechnology(sessionTechs(), {
       alertMessage: 'Hold your phone near the spool tag',
     });
 
@@ -445,30 +579,42 @@ export async function writeOpenPrintTag(
 
     await opts.beforeWrite?.(uid);
 
-    const records = ((tag.ndefMessage ?? []) as unknown as RawRecord[]).slice();
-    const optIndex = records.findIndex(isOpenPrintTagRecord);
-
-    optLog('write: existing records', {
-      records: records.map((r) => `${typeof r.type === 'string' ? r.type : bytesToString(r.type)}:${r.payload?.length ?? 0}B`),
-      openPrintTagIndex: optIndex,
-    });
-
-    let existing: ExistingOpenPrintTag | null = null;
-    if (optIndex >= 0) {
-      const old = Uint8Array.from(records[optIndex].payload);
-      optLogReport('write: existing OpenPrintTag', inspectOpenPrintTag(old));
-      optLogHex('write: existing payload', old);
-      const regions = decodeRegions(records[optIndex].payload);
-      if (regions) {
-        const wp = regions.main.get(MAIN.writeProtection);
-        if (typeof wp === 'number' && wp !== 0) {
-          throw new Error('This tag is write-protected (OpenPrintTag write_protection is set)');
-        }
-        existing = { main: asMap(regions.main)!, aux: asMap(regions.aux) };
+    // ---- Raw ISO 15693 path ------------------------------------------------
+    if (isRawNfcV(tech)) {
+      const { nfcv, info, size, mem, parsed } = await readNfcVMemory(idBytes, 'write');
+      if (parsed.cc?.magic === 0xe1 && parsed.cc.writeAccess !== 0) {
+        throw new Error('This tag is locked (read-only) and cannot be written.');
       }
+      const formatted = parsed.cc?.magic === 0xe1;
+      const { bytes, existing } = planMessage(data, decodeRecords(parsed.ndefMessage), type5Capacity(size), 4);
+
+      const image = buildType5Image(bytes, size, formatted ? parsed.cc : null);
+      const changed = changedBlocks(mem, image, info.blockSize);
+      optLog('write: writing blocks', {
+        via: 'iso15693',
+        formatting: !formatted,
+        ndefMessageBytes: bytes.length,
+        dataArea: size,
+        blocks: changed.length,
+      });
+      for (const b of changed) {
+        await nfcv.writeBlock(b, Array.from(image.slice(b * info.blockSize, (b + 1) * info.blockSize)));
+      }
+
+      // Verify what the printer will read.
+      const verify = await nfcv.readBlocks(0, Math.ceil(size / info.blockSize), info.blockSize);
+      const bad = changedBlocks(verify, image, info.blockSize);
+      if (bad.length) {
+        optLogHex('write: verify memory', verify);
+        throw new Error(`Write verification failed on ${bad.length} block(s) (${bad.slice(0, 5).join(', ')}…). Retry.`);
+      }
+
+      NfcManager.setAlertMessageIOS?.('Tag written')?.catch?.(() => undefined);
+      optLog('write: done', { uid, blocksWritten: changed.length, verified: true, updatedExisting: existing != null });
+      return { uid, bytesWritten: changed.length * info.blockSize, updatedExisting: existing != null };
     }
 
-    // Largest NDEF message the tag accepts (Android: maxSize; iOS: status).
+    // ---- OS NDEF path (NTAG etc.) -------------------------------------------
     let capacity = tag.maxSize;
     if (tech === NfcTech.Ndef) {
       const status = await NfcManager.ndefHandler.getNdefStatus().catch((e: unknown) => {
@@ -479,60 +625,19 @@ export async function writeOpenPrintTag(
         status: status ? (NDEF_STATUS[status.status] ?? status.status) : 'unavailable',
         capacity: status?.capacity,
       });
-      if (status?.status === 3) {
-        throw new Error('This tag is locked (read-only) and cannot be written.');
-      }
-      if (status?.status === 1) {
-        throw new Error(
-          Platform.OS === 'ios'
-            ? 'This tag is not NDEF-formatted. iOS cannot format blank tags — format it once with an Android phone or the OpenPrintTag tools.'
-            : 'This tag does not support NDEF.',
-        );
-      }
+      if (status?.status === 3) throw new Error('This tag is locked (read-only) and cannot be written.');
+      if (status?.status === 1) throw new Error('This tag does not support NDEF.');
       if (!capacity && status?.capacity) capacity = status.capacity;
     }
 
-    // Fill the tag like the reference initializer so the printer can update
-    // the aux region in place. Unknown capacity (blank tag being formatted)
-    // falls back to a compact payload.
-    const recordSize = (r: RawRecord) => Ndef.encodeMessage([r] as never)?.length ?? 0;
-    const before = optIndex >= 0 ? records.slice(0, optIndex) : records;
-    const after = optIndex >= 0 ? records.slice(optIndex + 1) : [];
-    const isNfcV =
-      (tag.techTypes ?? []).some((t) => t.includes('NfcV')) || /15693/i.test(tag.type ?? '');
-    const layout = capacity
-      ? planLayout({
-          capacity,
-          otherRecordsBefore: before.reduce((n, r) => n + recordSize(r), 0),
-          otherRecordsAfter: after.reduce((n, r) => n + recordSize(r), 0),
-          ccSize: isNfcV ? 4 : 0,
-        })
-      : null;
+    const records = ((tag.ndefMessage ?? []) as unknown as RawRecord[]).slice();
+    const { bytes, existing } = planMessage(data, records, capacity, 0);
 
-    optLog('write: layout', { capacity, layout: layout ?? 'compact (capacity unknown)', nfcV: isNfcV });
-
-    const payload = buildOpenPrintTagPayload(data, existing, layout);
-
-    // Self-check: never put data on a tag that the printer would reject.
-    const check = inspectOpenPrintTag(payload);
-    optLogReport('write: new OpenPrintTag', check);
-    optLogHex('write: new payload', payload);
-    const fatal = check.issues.filter((i) => i.severity === 'error');
-    if (fatal.length) {
-      throw new Error(`Refusing to write: ${fatal.map((i) => i.message).join(' ')}`);
-    }
-    const record = Ndef.record(Ndef.TNF_MIME_MEDIA, OPEN_PRINT_TAG_MIME, [], Array.from(payload));
-    const message = [...before, record as unknown as RawRecord, ...after];
-
-    const bytes = Ndef.encodeMessage(message as never);
-    if (!bytes) throw new Error('Failed to encode NDEF message');
-    if (capacity && bytes.length > capacity) {
-      throw new Error(
-        `Tag too small: needs ${bytes.length} B, tag holds ${capacity} B. Use an ICODE SLIX2 or NTAG215/216 tag.`,
-      );
-    }
-
-    optLog('write: writing', { ndefMessageBytes: bytes.length, capacity, via: tech === NfcTech.NdefFormatable ? 'formatNdef' : 'writeNdefMessage' });
+    optLog('write: writing', {
+      ndefMessageBytes: bytes.length,
+      capacity,
+      via: tech === NfcTech.NdefFormatable ? 'formatNdef' : 'writeNdefMessage',
+    });
     if (tech === NfcTech.NdefFormatable) {
       await NfcManager.ndefFormatableHandlerAndroid.formatNdef(bytes);
     } else {
@@ -558,19 +663,28 @@ export interface RawTagRead {
   uid: string;
   /** Platform tag type / tech list, for display. */
   tech: string;
-  /** Largest NDEF message the tag accepts, when the platform reports it. */
+  /** Largest NDEF message the tag accepts, when known. */
   capacity: number | null;
   /** Every NDEF record on the tag. */
   records: { tnf: number; type: string; payloadLength: number }[];
   /** Payload of the OpenPrintTag record, or null if the tag has none. */
   openPrintTagPayload: Uint8Array | null;
+  /** ISO 15693 tags: raw memory view (capability container, TLV problems). */
+  nfcv?: {
+    blockSize: number;
+    blockCount: number;
+    cc: string;
+    dataArea: number;
+    issues: string[];
+    memory: Uint8Array;
+  };
 }
 
 /** Tap a tag and return its NDEF records + raw OpenPrintTag payload. */
 export async function readTagRaw(): Promise<RawTagRead> {
   await ensureStarted();
   try {
-    await NfcManager.requestTechnology(NfcTech.Ndef, {
+    const tech = await NfcManager.requestTechnology(sessionTechs(), {
       alertMessage: 'Hold your phone near the tag to read it',
     });
     const tag = await NfcManager.getTag();
@@ -578,15 +692,32 @@ export async function readTagRaw(): Promise<RawTagRead> {
     const idBytes = tagIdBytes(tag);
     if (!idBytes) throw new Error('NFC tag has no readable identifier');
 
+    let raw: RawRecord[];
     let capacity: number | null = tag.maxSize ?? null;
-    if (!capacity) {
-      capacity = await NfcManager.ndefHandler
-        .getNdefStatus()
-        .then((s) => s.capacity || null)
-        .catch(() => null);
+    let nfcvView: RawTagRead['nfcv'];
+
+    if (isRawNfcV(tech)) {
+      const m = await readNfcVMemory(idBytes, 'read');
+      raw = decodeRecords(m.parsed.ndefMessage);
+      capacity = type5Capacity(m.size);
+      nfcvView = {
+        blockSize: m.info.blockSize,
+        blockCount: m.info.blockCount,
+        cc: Array.from(m.mem.slice(0, 4), (b) => b.toString(16).padStart(2, '0')).join(' '),
+        dataArea: m.size,
+        issues: m.parsed.issues,
+        memory: m.mem,
+      };
+    } else {
+      raw = (tag.ndefMessage ?? []) as unknown as RawRecord[];
+      if (!capacity && tech === NfcTech.Ndef) {
+        capacity = await NfcManager.ndefHandler
+          .getNdefStatus()
+          .then((st) => st.capacity || null)
+          .catch(() => null);
+      }
     }
 
-    const raw = ((tag.ndefMessage ?? []) as unknown as RawRecord[]);
     const records = raw.map((r) => ({
       tnf: r.tnf,
       type: typeof r.type === 'string' ? r.type : bytesToString(r.type),
@@ -599,11 +730,13 @@ export async function readTagRaw(): Promise<RawTagRead> {
       capacity,
       records,
       openPrintTagPayload: opt ? Uint8Array.from(opt.payload) : null,
+      nfcv: nfcvView,
     };
 
     optLog('read', {
       uid: result.uid,
       tech: result.tech,
+      session: String(tech),
       capacity,
       records: records.map((r) => `${r.type || `TNF${r.tnf}`}:${r.payloadLength}B`),
     });
