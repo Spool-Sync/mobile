@@ -36,7 +36,7 @@ import { OrderStatusChip } from '@/components/spools/OrderStatusChip';
 import { SpoolAssignSheet, type AssignMode } from '@/components/spools/SpoolAssignSheet';
 import { ErrorState } from '@/components/spools/StateViews';
 import { WeightHistoryList } from '@/components/spools/WeightHistoryList';
-import { useWriteOpenPrintTag } from '@/components/spools/writeOpenPrintTag';
+import { useLinkTagByScan, useWriteOpenPrintTag } from '@/components/spools/writeOpenPrintTag';
 import {
   ORDER_STATUS_OPTIONS,
   formatDate,
@@ -70,6 +70,7 @@ export default function SpoolDetailScreen() {
   const linkNfc = useLinkNfc();
   const deleteSpool = useDeleteSpool();
   const writeTag = useWriteOpenPrintTag();
+  const linkByScan = useLinkTagByScan();
 
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [weightInput, setWeightInput] = useState('');
@@ -345,7 +346,19 @@ export default function SpoolDetailScreen() {
             <Button
               mode="outlined"
               icon="nfc"
-              onPress={() => {
+              loading={linkByScan.scanning}
+              disabled={linkByScan.scanning}
+              onPress={async () => {
+                setSnack('Hold your phone near the spool tag…');
+                const r = await linkByScan.link(spool);
+                if (r.manual) {
+                  // No NFC on this device: fall back to typing the UID.
+                  setNfcInput(spool.nfcTagId ?? '');
+                  setDialog('nfc');
+                }
+                setSnack(r.message);
+              }}
+              onLongPress={() => {
                 setNfcInput(spool.nfcTagId ?? '');
                 setDialog('nfc');
               }}
@@ -538,7 +551,7 @@ export default function SpoolDetailScreen() {
               placeholder="04:a3:2f:8b"
             />
             <HelperText type="info">
-              Enter the UID manually, or use the Scan tab to capture it from a tag.
+              Tapping "Link NFC tag" reads the tag directly; use this only to type a UID by hand.
             </HelperText>
           </Dialog.Content>
           <Dialog.Actions>

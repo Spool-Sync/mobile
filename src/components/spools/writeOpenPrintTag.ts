@@ -2,7 +2,13 @@ import { useCallback, useState } from 'react';
 
 import { useLinkNfc } from '@/api/hooks';
 import { apiClient, type ApiError } from '@/lib/apiClient';
-import { isNfcEnabled, isNfcSupported, writeOpenPrintTag, type OpenPrintTagWriteData } from '@/lib/nfc';
+import {
+  isNfcEnabled,
+  isNfcSupported,
+  scanTag,
+  writeOpenPrintTag,
+  type OpenPrintTagWriteData,
+} from '@/lib/nfc';
 import type { Spool } from '@/types';
 
 /**
@@ -36,6 +42,19 @@ export function spoolToOpenPrintTag(spool: Spool): OpenPrintTagWriteData {
 
 class TagOwnedElsewhereError extends Error {}
 
+/** Throw if `uid` is already linked to a spool other than `spoolId`. */
+export async function assertTagFree(uid: string, spoolId: string): Promise<void> {
+  try {
+    const { data } = await apiClient.get<Spool>(`/spools/by-nfc/${uid}`);
+    if (data?.spoolId && data.spoolId !== spoolId) {
+      throw new TagOwnedElsewhereError('This tag is linked to another spool. Unlink it there first.');
+    }
+  } catch (e) {
+    if (e instanceof TagOwnedElsewhereError) throw e;
+    if ((e as ApiError)?.status !== 404) throw e;
+  }
+}
+
 function errorMessage(err: unknown): string {
   const m =
     err && typeof err === 'object' && 'message' in err
@@ -67,18 +86,7 @@ export function useWriteOpenPrintTag() {
       try {
         const result = await writeOpenPrintTag(spoolToOpenPrintTag(spool), {
           beforeWrite: async (uid) => {
-            if (uid === spool.nfcTagId?.toLowerCase()) return;
-            try {
-              const { data } = await apiClient.get<Spool>(`/spools/by-nfc/${uid}`);
-              if (data?.spoolId && data.spoolId !== spool.spoolId) {
-                throw new TagOwnedElsewhereError(
-                  'This tag is linked to another spool. Unlink it there first.',
-                );
-              }
-            } catch (e) {
-              if (e instanceof TagOwnedElsewhereError) throw e;
-              if ((e as ApiError)?.status !== 404) throw e;
-            }
+            if (uid !== spool.nfcTagId?.toLowerCase()) await assertTagFree(uid, spool.spoolId);
           },
         });
 
@@ -99,4 +107,44 @@ export function useWriteOpenPrintTag() {
   );
 
   return { write, writing };
+}
+
+/**
+ * Link a tag to a spool by tapping it (instead of typing the UID).
+ * Returns `manual: true` when the device has no usable NFC, so the caller
+ * can fall back to manual UID entry.
+ */
+export function useLinkTagByScan() {
+  const linkNfc = useLinkNfc();
+  const [scanning, setScanning] = useState(false);
+
+  const link = useCallback(
+    async (spool: Spool): Promise<{ ok: boolean; message: string; manual?: boolean }> => {
+      if (!(await isNfcSupported())) {
+        return { ok: false, manual: true, message: 'NFC not available — enter the UID manually.' };
+      }
+      if (!(await isNfcEnabled())) {
+        return { ok: false, message: 'NFC is turned off. Enable it in settings and try again.' };
+      }
+      setScanning(true);
+      try {
+        const { uid } = await scanTag();
+        if (uid === spool.nfcTagId?.toLowerCase()) {
+          return { ok: true, message: 'This tag is already linked to this spool.' };
+        }
+        await assertTagFree(uid, spool.spoolId);
+        await linkNfc.mutateAsync({ spoolId: spool.spoolId, body: { nfcTagId: uid } });
+        return { ok: true, message: `NFC tag linked (${uid}).` };
+      } catch (err) {
+        const raw = errorMessage(err);
+        if (/cancel/i.test(raw)) return { ok: false, message: 'Scan cancelled.' };
+        return { ok: false, message: raw || 'Linking the tag failed. Try again.' };
+      } finally {
+        setScanning(false);
+      }
+    },
+    [linkNfc],
+  );
+
+  return { link, scanning };
 }
