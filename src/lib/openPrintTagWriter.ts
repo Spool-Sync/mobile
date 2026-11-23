@@ -70,20 +70,14 @@ function encodeNumber(w: ByteWriter, n: number) {
     else w.head(1, -1 - n);
     return;
   }
-  // Prefer float32 when it round-trips exactly (e.g. 1.75, 1.24 does not, so
-  // it falls back to float64). Readers must accept half/single/double.
+  // ALWAYS single precision, never float64: Prusa firmware decodes numbers
+  // with nanocbor_get_float(), which only accepts half/single floats — a
+  // double (0xfb) fails with INVALID_TYPE and the printer reports the tag
+  // region as corrupt. float32 is plenty for grams / g·cm⁻³ / mm.
   const f32 = new Float32Array([n]);
-  if (f32[0] === n) {
-    const b = new Uint8Array(f32.buffer);
-    const le = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-    w.push(0xfa);
-    w.pushAll(le ? Array.from(b).reverse() : b);
-    return;
-  }
-  const f64 = new Float64Array([n]);
-  const b = new Uint8Array(f64.buffer);
+  const b = new Uint8Array(f32.buffer);
   const le = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-  w.push(0xfb);
+  w.push(0xfa);
   w.pushAll(le ? Array.from(b).reverse() : b);
 }
 
