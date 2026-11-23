@@ -309,6 +309,21 @@ export function buildMainMap(
     if (!isNum(m.get(MAIN.nominalNettoFullWeight))) m.set(MAIN.nominalNettoFullWeight, w);
     m.set(MAIN.actualNettoFullWeight, w);
   }
+  // Prusa firmware's usage tracker reads actual_netto_full_weight (17) to
+  // compute remaining filament; without a full weight it refuses to track.
+  // Always emit 17 (falling back to a nominal weight already on the tag).
+  if (!isNum(m.get(MAIN.actualNettoFullWeight))) {
+    const nominal = m.get(MAIN.nominalNettoFullWeight);
+    if (isNum(nominal) && nominal > 0) m.set(MAIN.actualNettoFullWeight, nominal);
+  }
+  const full = m.get(MAIN.actualNettoFullWeight);
+  if (!isNum(full) || full <= 0) {
+    throw new Error(
+      'Spool has no filament weight — set its full weight before writing the tag (printers need it to track usage).',
+    );
+  }
+  if (!isNum(m.get(MAIN.nominalNettoFullWeight))) m.set(MAIN.nominalNettoFullWeight, full);
+
   if (isNum(data.emptyContainerWeight_g) && data.emptyContainerWeight_g >= 0) {
     m.set(MAIN.emptyContainerWeight, round1(data.emptyContainerWeight_g));
   }
