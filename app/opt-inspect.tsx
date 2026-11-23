@@ -48,10 +48,6 @@ export default function OpenPrintTagInspectScreen() {
       }
       setResult({ tag, report, spool });
       setShowHex(false);
-      // Handy when debugging with the dev client: full dump in the Metro log.
-      if (tag.openPrintTagPayload) {
-        console.log(`[opt-inspect] uid=${tag.uid}\n${toHex(tag.openPrintTagPayload)}`);
-      }
     } catch (e) {
       const m = (e as { message?: string })?.message ?? String(e);
       setError(/cancel/i.test(m) ? null : m || 'Reading the tag failed.');

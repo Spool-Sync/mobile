@@ -12,6 +12,8 @@ import {
   type ExistingOpenPrintTag,
   type OpenPrintTagWriteData,
 } from './openPrintTagWriter';
+import { inspectOpenPrintTag } from './openPrintTagInspect';
+import { optLog, optLogError, optLogHex, optLogReport } from './optLog';
 
 /**
  * ============================================================================
@@ -116,8 +118,18 @@ export async function scanTag(): Promise<NfcScanResult> {
     const uid = formatUid(idBytes);
 
     const openPrintTag = extractOpenPrintTag(tag);
+    optLog('scan', {
+      uid,
+      tech: techLabel(tag),
+      records: (tag.ndefMessage ?? []).length,
+      openPrintTag: openPrintTag ? 'parsed' : 'none',
+    });
+    if (openPrintTag) optLog('scan parsed', openPrintTag as unknown as Record<string, unknown>);
 
     return { uid, openPrintTag, raw: tag };
+  } catch (err) {
+    optLogError('scan', err);
+    throw err;
   } finally {
     // Best-effort cleanup; ignore errors from an already-closed session.
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
@@ -428,14 +440,24 @@ export async function writeOpenPrintTag(
     const idBytes = tagIdBytes(tag);
     if (!idBytes) throw new Error('NFC tag has no readable identifier');
     const uid = formatUid(idBytes);
+    optLog('write: tag detected', { uid, tech: techLabel(tag), session: String(tech), maxSize: tag.maxSize });
+    optLog('write: data', data as unknown as Record<string, unknown>);
 
     await opts.beforeWrite?.(uid);
 
     const records = ((tag.ndefMessage ?? []) as unknown as RawRecord[]).slice();
     const optIndex = records.findIndex(isOpenPrintTagRecord);
 
+    optLog('write: existing records', {
+      records: records.map((r) => `${typeof r.type === 'string' ? r.type : bytesToString(r.type)}:${r.payload?.length ?? 0}B`),
+      openPrintTagIndex: optIndex,
+    });
+
     let existing: ExistingOpenPrintTag | null = null;
     if (optIndex >= 0) {
+      const old = Uint8Array.from(records[optIndex].payload);
+      optLogReport('write: existing OpenPrintTag', inspectOpenPrintTag(old));
+      optLogHex('write: existing payload', old);
       const regions = decodeRegions(records[optIndex].payload);
       if (regions) {
         const wp = regions.main.get(MAIN.writeProtection);
@@ -472,7 +494,18 @@ export async function writeOpenPrintTag(
         })
       : null;
 
+    optLog('write: layout', { capacity, layout: layout ?? 'compact (capacity unknown)', nfcV: isNfcV });
+
     const payload = buildOpenPrintTagPayload(data, existing, layout);
+
+    // Self-check: never put data on a tag that the printer would reject.
+    const check = inspectOpenPrintTag(payload);
+    optLogReport('write: new OpenPrintTag', check);
+    optLogHex('write: new payload', payload);
+    const fatal = check.issues.filter((i) => i.severity === 'error');
+    if (fatal.length) {
+      throw new Error(`Refusing to write: ${fatal.map((i) => i.message).join(' ')}`);
+    }
     const record = Ndef.record(Ndef.TNF_MIME_MEDIA, OPEN_PRINT_TAG_MIME, [], Array.from(payload));
     const message = [...before, record as unknown as RawRecord, ...after];
 
@@ -484,14 +517,19 @@ export async function writeOpenPrintTag(
       );
     }
 
+    optLog('write: writing', { ndefMessageBytes: bytes.length, capacity, via: tech === NfcTech.NdefFormatable ? 'formatNdef' : 'writeNdefMessage' });
     if (tech === NfcTech.NdefFormatable) {
       await NfcManager.ndefFormatableHandlerAndroid.formatNdef(bytes);
     } else {
       await NfcManager.ndefHandler.writeNdefMessage(bytes);
     }
     NfcManager.setAlertMessageIOS?.('Tag written')?.catch?.(() => undefined);
+    optLog('write: done', { uid, bytesWritten: bytes.length, updatedExisting: existing != null });
 
     return { uid, bytesWritten: bytes.length, updatedExisting: existing != null };
+  } catch (err) {
+    optLogError('write', err);
+    throw err;
   } finally {
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
   }
@@ -540,16 +578,42 @@ export async function readTagRaw(): Promise<RawTagRead> {
       payloadLength: r.payload?.length ?? 0,
     }));
     const opt = raw.find(isOpenPrintTagRecord);
-
-    NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => undefined);
-    return {
+    const result: RawTagRead = {
       uid: formatUid(idBytes),
-      tech: (tag.techTypes ?? []).map((t) => t.replace('android.nfc.tech.', '')).join(', ') || tag.type || 'unknown',
+      tech: techLabel(tag),
       capacity,
       records,
       openPrintTagPayload: opt ? Uint8Array.from(opt.payload) : null,
     };
+
+    optLog('read', {
+      uid: result.uid,
+      tech: result.tech,
+      capacity,
+      records: records.map((r) => `${r.type || `TNF${r.tnf}`}:${r.payloadLength}B`),
+    });
+    if (result.openPrintTagPayload) {
+      optLogReport('read: OpenPrintTag', inspectOpenPrintTag(result.openPrintTagPayload));
+      optLogHex('read: payload', result.openPrintTagPayload);
+    } else {
+      optLog('read: no OpenPrintTag record');
+    }
+
+    NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => undefined);
+    return result;
+  } catch (err) {
+    optLogError('read', err);
+    throw err;
   } finally {
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
   }
+}
+
+/** Human-readable tag technology (Android tech list or iOS tag type). */
+function techLabel(tag: TagEvent): string {
+  return (
+    (tag.techTypes ?? []).map((t) => t.replace('android.nfc.tech.', '')).join(', ') ||
+    tag.type ||
+    'unknown'
+  );
 }
