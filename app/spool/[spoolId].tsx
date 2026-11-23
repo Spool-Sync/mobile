@@ -378,9 +378,6 @@ export default function SpoolDetailScreen() {
             >
               Write OpenPrintTag
             </Button>
-            <Button mode="outlined" icon="nfc-search-variant" onPress={() => router.push('/opt-inspect')}>
-              Read OpenPrintTag
-            </Button>
             {isSpent ? (
               <Button mode="outlined" icon="refresh" loading={refill.isPending} onPress={doRefill}>
                 Refill
