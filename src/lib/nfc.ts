@@ -496,3 +496,60 @@ export async function writeOpenPrintTag(
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
   }
 }
+
+// ============================================================================
+//  OpenPrintTag raw read (for the inspector screen)
+// ============================================================================
+
+export interface RawTagRead {
+  uid: string;
+  /** Platform tag type / tech list, for display. */
+  tech: string;
+  /** Largest NDEF message the tag accepts, when the platform reports it. */
+  capacity: number | null;
+  /** Every NDEF record on the tag. */
+  records: { tnf: number; type: string; payloadLength: number }[];
+  /** Payload of the OpenPrintTag record, or null if the tag has none. */
+  openPrintTagPayload: Uint8Array | null;
+}
+
+/** Tap a tag and return its NDEF records + raw OpenPrintTag payload. */
+export async function readTagRaw(): Promise<RawTagRead> {
+  await ensureStarted();
+  try {
+    await NfcManager.requestTechnology(NfcTech.Ndef, {
+      alertMessage: 'Hold your phone near the tag to read it',
+    });
+    const tag = await NfcManager.getTag();
+    if (!tag) throw new Error('No NFC tag detected');
+    const idBytes = tagIdBytes(tag);
+    if (!idBytes) throw new Error('NFC tag has no readable identifier');
+
+    let capacity: number | null = tag.maxSize ?? null;
+    if (!capacity) {
+      capacity = await NfcManager.ndefHandler
+        .getNdefStatus()
+        .then((s) => s.capacity || null)
+        .catch(() => null);
+    }
+
+    const raw = ((tag.ndefMessage ?? []) as unknown as RawRecord[]);
+    const records = raw.map((r) => ({
+      tnf: r.tnf,
+      type: typeof r.type === 'string' ? r.type : bytesToString(r.type),
+      payloadLength: r.payload?.length ?? 0,
+    }));
+    const opt = raw.find(isOpenPrintTagRecord);
+
+    NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => undefined);
+    return {
+      uid: formatUid(idBytes),
+      tech: (tag.techTypes ?? []).map((t) => t.replace('android.nfc.tech.', '')).join(', ') || tag.type || 'unknown',
+      capacity,
+      records,
+      openPrintTagPayload: opt ? Uint8Array.from(opt.payload) : null,
+    };
+  } finally {
+    NfcManager.cancelTechnologyRequest().catch(() => undefined);
+  }
+}

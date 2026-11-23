@@ -130,6 +130,7 @@ function ThemedRoot() {
                   <Stack.Screen name="esp32/index" options={{ title: 'ESP32 Devices' }} />
                   <Stack.Screen name="esp32/[deviceId]" options={{ title: 'ESP32 Device' }} />
                   <Stack.Screen name="weigh" options={{ title: 'Weigh' }} />
+                  <Stack.Screen name="opt-inspect" options={{ title: 'Read OpenPrintTag' }} />
                   <Stack.Screen name="files" options={{ title: 'Files' }} />
                   <Stack.Screen name="users" options={{ title: 'Users' }} />
                   <Stack.Screen name="roles" options={{ title: 'Roles' }} />

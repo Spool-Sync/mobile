@@ -27,6 +27,13 @@ export default function MoreScreen() {
             onPress={() => router.push('/esp32')}
           />
           <List.Item
+            title="Read OpenPrintTag"
+            description="Decode a tag and check it against Prusa firmware"
+            left={(props) => <List.Icon {...props} icon="nfc-search-variant" />}
+            right={(props) => <List.Icon {...props} icon="chevron-right" />}
+            onPress={() => router.push('/opt-inspect')}
+          />
+          <List.Item
             title="Weigh"
             left={(props) => <List.Icon {...props} icon="scale" />}
             right={(props) => <List.Icon {...props} icon="chevron-right" />}
