@@ -7,7 +7,7 @@ import { Button, Card, Icon, List, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { apiClient, type ApiError } from '@/lib/apiClient';
-import { isNfcEnabled, isNfcSupported, readTagRaw, type RawTagRead } from '@/lib/nfc';
+import { describeNfcError, isNfcEnabled, isNfcSupported, readTagRaw, type RawTagRead } from '@/lib/nfc';
 import {
   inspectOpenPrintTag,
   toHex,
@@ -49,7 +49,7 @@ export default function OpenPrintTagInspectScreen() {
       setResult({ tag, report, spool });
       setShowHex(false);
     } catch (e) {
-      const m = (e as { message?: string })?.message ?? String(e);
+      const m = describeNfcError(e);
       setError(/cancel/i.test(m) ? null : m || 'Reading the tag failed.');
     } finally {
       setReading(false);

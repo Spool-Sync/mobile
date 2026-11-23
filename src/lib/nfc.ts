@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import NfcManager, { Ndef, NfcTech, TagEvent } from 'react-native-nfc-manager';
+import NfcManager, { Ndef, NfcError, NfcTech, TagEvent } from 'react-native-nfc-manager';
 import { Decoder } from 'cbor-x';
 
 import {
@@ -128,7 +128,7 @@ export async function scanTag(): Promise<NfcScanResult> {
 
     return { uid, openPrintTag, raw: tag };
   } catch (err) {
-    optLogError('scan', err);
+    optLogError('scan', err, nfcErrorName(err));
     throw err;
   } finally {
     // Best-effort cleanup; ignore errors from an already-closed session.
@@ -470,11 +470,26 @@ export async function writeOpenPrintTag(
 
     // Largest NDEF message the tag accepts (Android: maxSize; iOS: status).
     let capacity = tag.maxSize;
-    if (!capacity && tech === NfcTech.Ndef) {
-      capacity = await NfcManager.ndefHandler
-        .getNdefStatus()
-        .then((s) => s.capacity)
-        .catch(() => undefined);
+    if (tech === NfcTech.Ndef) {
+      const status = await NfcManager.ndefHandler.getNdefStatus().catch((e: unknown) => {
+        optLogError('write: getNdefStatus', e, nfcErrorName(e));
+        return null;
+      });
+      optLog('write: ndef status', {
+        status: status ? (NDEF_STATUS[status.status] ?? status.status) : 'unavailable',
+        capacity: status?.capacity,
+      });
+      if (status?.status === 3) {
+        throw new Error('This tag is locked (read-only) and cannot be written.');
+      }
+      if (status?.status === 1) {
+        throw new Error(
+          Platform.OS === 'ios'
+            ? 'This tag is not NDEF-formatted. iOS cannot format blank tags — format it once with an Android phone or the OpenPrintTag tools.'
+            : 'This tag does not support NDEF.',
+        );
+      }
+      if (!capacity && status?.capacity) capacity = status.capacity;
     }
 
     // Fill the tag like the reference initializer so the printer can update
@@ -528,7 +543,7 @@ export async function writeOpenPrintTag(
 
     return { uid, bytesWritten: bytes.length, updatedExisting: existing != null };
   } catch (err) {
-    optLogError('write', err);
+    optLogError('write', err, nfcErrorName(err));
     throw err;
   } finally {
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
@@ -602,7 +617,7 @@ export async function readTagRaw(): Promise<RawTagRead> {
     NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => undefined);
     return result;
   } catch (err) {
-    optLogError('read', err);
+    optLogError('read', err, nfcErrorName(err));
     throw err;
   } finally {
     NfcManager.cancelTechnologyRequest().catch(() => undefined);
@@ -616,4 +631,38 @@ function techLabel(tag: TagEvent): string {
     tag.type ||
     'unknown'
   );
+}
+
+const NDEF_STATUS: Record<number, string> = { 1: 'NotSupported', 2: 'ReadWrite', 3: 'ReadOnly' };
+
+/**
+ * react-native-nfc-manager reports iOS failures as error *classes* with an
+ * empty message (TagNotWritable, TagSizeTooSmall, …). Turn them into text.
+ */
+const NFC_ERROR_TEXT: [new (...a: never[]) => Error, string, string][] = [
+  [NfcError.UserCancel, 'UserCancel', 'Cancelled.'],
+  [NfcError.Timeout, 'Timeout', 'Timed out waiting for a tag. Try again.'],
+  [NfcError.TagConnectionLost, 'TagConnectionLost', 'Lost the tag mid-write — hold the phone still over the tag and retry.'],
+  [NfcError.TagNotConnected, 'TagNotConnected', 'Tag disconnected. Hold the phone still and retry.'],
+  [NfcError.TagNotWritable, 'TagNotWritable', 'This tag is not writable (locked or read-only).'],
+  [NfcError.TagSizeTooSmall, 'TagSizeTooSmall', 'The tag is too small for this data.'],
+  [NfcError.TagUpdateFailure, 'TagUpdateFailure', 'The tag rejected the write. It may be locked, or not NDEF-formatted.'],
+  [NfcError.ZeroLengthMessage, 'ZeroLengthMessage', 'Nothing to write (empty NDEF message).'],
+  [NfcError.TagResponseError, 'TagResponseError', 'The tag returned an error. Retry, or try another tag.'],
+  [NfcError.SessionInvalidated, 'SessionInvalidated', 'The NFC session ended. Try again.'],
+  [NfcError.SystemBusy, 'SystemBusy', 'NFC is busy. Try again in a moment.'],
+  [NfcError.UnsupportedFeature, 'UnsupportedFeature', 'This tag or device does not support that NFC operation.'],
+];
+
+/** The NfcError class name of `err` (minification-safe), or null. */
+export function nfcErrorName(err: unknown): string | null {
+  for (const [cls, name] of NFC_ERROR_TEXT) if (err instanceof cls) return name;
+  return err instanceof NfcError.NfcErrorBase ? 'NfcError' : null;
+}
+
+export function describeNfcError(err: unknown): string {
+  const e = err as { message?: string } | null;
+  if (e?.message) return e.message;
+  for (const [cls, , text] of NFC_ERROR_TEXT) if (err instanceof cls) return text;
+  return err instanceof NfcError.NfcErrorBase ? 'NFC error (no details from the system).' : '';
 }

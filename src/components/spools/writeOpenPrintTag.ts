@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { useLinkNfc } from '@/api/hooks';
 import { apiClient, type ApiError } from '@/lib/apiClient';
 import {
+  describeNfcError,
   isNfcEnabled,
   isNfcSupported,
   scanTag,
@@ -56,11 +57,7 @@ export async function assertTagFree(uid: string, spoolId: string): Promise<void>
 }
 
 function errorMessage(err: unknown): string {
-  const m =
-    err && typeof err === 'object' && 'message' in err
-      ? String((err as { message?: unknown }).message ?? '')
-      : String(err ?? '');
-  return m;
+  return describeNfcError(err);
 }
 
 /**

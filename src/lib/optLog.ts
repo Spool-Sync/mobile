@@ -34,8 +34,20 @@ export function optLogReport(label: string, report: InspectReport): void {
   console.log(lines.join('\n'));
 }
 
-export function optLogError(event: string, err: unknown): void {
+export function optLogError(event: string, err: unknown, errorType?: string | null): void {
   if (!enabled) return;
-  const e = err as { message?: string; code?: unknown; stack?: string };
-  console.warn(`[OPT] ${event} FAILED: ${e?.message ?? String(err)}${e?.code != null ? ` code=${String(e.code)}` : ''}`);
+  const e = err as { message?: string; code?: unknown; constructor?: { name?: string } };
+  const type =
+    errorType ?? (e?.constructor?.name && e.constructor.name !== 'Object' ? e.constructor.name : typeof err);
+  let json = '';
+  try {
+    json = JSON.stringify(err, Object.getOwnPropertyNames(err ?? {}));
+  } catch {
+    /* ignore */
+  }
+  console.warn(
+    `[OPT] ${event} FAILED: type=${type} message=${JSON.stringify(e?.message ?? String(err))}` +
+      (e?.code != null ? ` code=${String(e.code)}` : '') +
+      (json && json !== '{}' ? ` raw=${json}` : ''),
+  );
 }
