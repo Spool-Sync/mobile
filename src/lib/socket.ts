@@ -4,12 +4,15 @@ import { queryKeys } from '@/api/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 
 // Real-time updates: connect to the SpoolSync socket.io server and invalidate the
-// matching react-query caches when the backend broadcasts a change. The main
-// namespace has no auth middleware (it broadcasts to all clients), so we just
-// connect to the host origin — the same events the web app listens for.
+// matching react-query caches when the backend broadcasts a change. The server
+// refuses sockets without a credential, so we send the session JWT in the
+// Socket.IO `auth` payload (the same token the REST client sends). The server
+// only delivers events the user's permissions allow, so a missing event is not
+// an error.
 
 let socket: Socket | null = null;
 let currentHost = '';
+let currentToken = '';
 
 // Each event maps to the query keys that should refetch when it fires.
 const SPOOL_EVENTS = [
@@ -47,14 +50,27 @@ function invalidate(keys: readonly (readonly unknown[])[]) {
   }
 }
 
-/** Connect (or reconnect) to the given host's socket and wire event handlers. */
-export function connectSocket(host: string): void {
-  if (!host) return;
-  if (socket && currentHost === host) return; // already connected to this host
+/**
+ * Connect (or reconnect) to the given host's socket with the session token and
+ * wire event handlers. A new host or a new token (re-login) starts a fresh socket.
+ */
+export function connectSocket(host: string, token: string): void {
+  if (!host || !token) return;
+  if (socket && currentHost === host && currentToken === token) return; // already connected
   disconnectSocket();
 
   currentHost = host;
-  socket = io(host, { transports: ['websocket'], forceNew: true });
+  currentToken = token;
+  socket = io(host, {
+    transports: ['websocket'],
+    forceNew: true,
+    // Read on every (re)connect attempt, so reconnects use the current token.
+    auth: (cb) => cb({ token: currentToken }),
+  });
+  socket.on('connect_error', (err) => {
+    // A refused handshake is final for this socket; the next sign-in reconnects.
+    if (err?.message === 'Unauthorized') console.warn('[socket] not authorised — sign in again');
+  });
 
   const spoolKeys = [queryKeys.spools.all()];
   SPOOL_EVENTS.forEach((e) => socket!.on(e, () => invalidate(spoolKeys)));
@@ -158,4 +174,5 @@ export function disconnectSocket(): void {
     socket = null;
   }
   currentHost = '';
+  currentToken = '';
 }

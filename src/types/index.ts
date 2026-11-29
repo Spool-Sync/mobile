@@ -430,6 +430,8 @@ export interface Esp32Device {
   deviceId: string;
   name: string;
   uniqueDeviceId: string;
+  /** Whether a report token has been issued (the token itself is never returned). */
+  hasDeviceToken?: boolean;
   ipAddress: string | null;
   lastSeen: string | null;
   detectedChannels: DetectedChannel[] | null;

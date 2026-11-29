@@ -17,7 +17,7 @@ import {
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useEsp32Device, useUpdateEsp32Device } from '@/api/hooks';
+import { useEsp32Device, useRegenerateEsp32DeviceToken, useUpdateEsp32Device } from '@/api/hooks';
 import type { ApiError } from '@/lib/apiClient';
 import type { DetectedChannel } from '@/types';
 import { useAppTheme, type AppTheme } from '@/theme';
@@ -88,10 +88,13 @@ export default function Esp32DeviceDetailScreen() {
 
   const { data: device, isLoading, error, refetch } = useEsp32Device(deviceId);
   const updateDevice = useUpdateEsp32Device();
+  const regenerateToken = useRegenerateEsp32DeviceToken();
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [snack, setSnack] = useState<string | null>(null);
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [newToken, setNewToken] = useState('');
 
   if (error) {
     return (
@@ -115,6 +118,24 @@ export default function Esp32DeviceDetailScreen() {
   const openRename = () => {
     setNameInput(device.name);
     setRenameOpen(true);
+  };
+
+  const closeToken = () => {
+    setTokenOpen(false);
+    setNewToken('');
+  };
+
+  const issueToken = () => {
+    regenerateToken.mutate(id, {
+      onSuccess: (token) => setNewToken(token),
+      onError: (e: ApiError) => {
+        setSnack(
+          e.status === 403
+            ? "You don't have permission to issue a device token."
+            : e.message || 'Failed to issue a device token.',
+        );
+      },
+    });
   };
 
   const submitRename = () => {
@@ -173,7 +194,13 @@ export default function Esp32DeviceDetailScreen() {
             <FieldRow label="Unique ID" value={device.uniqueDeviceId} mono />
             <FieldRow label="IP address" value={device.ipAddress || '—'} mono />
             <FieldRow label="Last seen" value={timeAgo(device.lastSeen)} />
+            <FieldRow label="Report token" value={device.hasDeviceToken ? 'Issued' : 'None — reports refused'} />
           </Card.Content>
+          <Card.Actions>
+            <Button icon="key-variant" onPress={() => setTokenOpen(true)}>
+              {device.hasDeviceToken ? 'New token' : 'Issue token'}
+            </Button>
+          </Card.Actions>
         </Card>
 
         {/* Detected hardware */}
@@ -247,6 +274,33 @@ export default function Esp32DeviceDetailScreen() {
             <Button loading={updateDevice.isPending} onPress={submitRename}>
               Save
             </Button>
+          </Dialog.Actions>
+        </Dialog>
+
+        <Dialog visible={tokenOpen} onDismiss={closeToken}>
+          <Dialog.Title>Device report token</Dialog.Title>
+          <Dialog.Content>
+            {newToken ? (
+              <>
+                <Text variant="bodyMedium">Copy this token now. It is not shown again.</Text>
+                <Text selectable variant="bodyMedium" style={{ fontFamily: 'monospace', marginTop: 8 }}>
+                  {newToken}
+                </Text>
+              </>
+            ) : (
+              <Text variant="bodyMedium">
+                Issue a new token for this device. Any previous token stops working, and the
+                device must be re-provisioned with the new one.
+              </Text>
+            )}
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={closeToken}>{newToken ? 'Done' : 'Cancel'}</Button>
+            {!newToken && (
+              <Button loading={regenerateToken.isPending} onPress={issueToken}>
+                Issue token
+              </Button>
+            )}
           </Dialog.Actions>
         </Dialog>
 

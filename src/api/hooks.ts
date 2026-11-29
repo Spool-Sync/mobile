@@ -1201,6 +1201,26 @@ export function useUpdateEsp32Device(): UseMutationResult<
   });
 }
 
+/**
+ * Issue a new report token for a device (revokes the old one). Resolves to the
+ * raw `dev_…` token, which the server shows only once.
+ */
+export function useRegenerateEsp32DeviceToken(): UseMutationResult<string, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (deviceId) => {
+      const { data } = await apiClient.post<{ deviceId: string; deviceToken: string }>(
+        `/esp32-devices/${deviceId}/token`,
+      );
+      return data.deviceToken;
+    },
+    onSuccess: (_token, deviceId) => {
+      qc.invalidateQueries({ queryKey: queryKeys.esp32Devices.detail(deviceId) });
+      qc.invalidateQueries({ queryKey: queryKeys.esp32Devices.list() });
+    },
+  });
+}
+
 export function useDeleteEsp32Device(): UseMutationResult<void, ApiError, string> {
   const qc = useQueryClient();
   return useMutation({

@@ -51,7 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // so spool/printer/storage changes from other clients refresh our caches live.
   useEffect(() => {
     if (host && token) {
-      connectSocket(host);
+      connectSocket(host, token);
       return () => disconnectSocket();
     }
     disconnectSocket();
