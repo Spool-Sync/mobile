@@ -78,6 +78,11 @@ export function useLogin(): UseMutationResult<LoginResponse, ApiError, LoginRequ
   });
 }
 
+/**
+ * Self-service sign-up. The server refuses it (403 "Registration is disabled")
+ * unless an administrator has opened registration; check useRegistrationStatus
+ * before offering it.
+ */
 export function useRegister(): UseMutationResult<User, ApiError, RegisterRequest> {
   return useMutation({
     mutationFn: async (body) => {
@@ -100,6 +105,24 @@ export function useOidcStatus(host: string): UseQueryResult<{ enabled: boolean }
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
       const { data } = await apiClient.get<{ enabled: boolean }>('/auth/oidc-status');
+      return data;
+    },
+  });
+}
+
+/**
+ * Whether the configured server allows self-service registration. Public (no
+ * token needed); mirrors the web's GET /auth/registration. Closed by default,
+ * and failures are treated as closed.
+ */
+export function useRegistrationStatus(host: string): UseQueryResult<{ enabled: boolean }, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.auth.registrationStatus(host),
+    enabled: !!host,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ enabled: boolean }>('/auth/registration');
       return data;
     },
   });
@@ -1511,6 +1534,38 @@ export function useUpdateOidcConfig(): UseMutationResult<OidcConfig, ApiError, O
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.settings.oidcConfig() });
+    },
+  });
+}
+
+// Self-service registration toggle: read needs settings:view, write settings:edit.
+export function useRegistrationSettings(
+  enabled = true,
+): UseQueryResult<{ registrationEnabled: boolean }, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.settings.registration(),
+    enabled,
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ registrationEnabled: boolean }>('/settings/registration');
+      return data;
+    },
+  });
+}
+
+export function useUpdateRegistrationSettings(): UseMutationResult<
+  { registrationEnabled: boolean },
+  ApiError,
+  { registrationEnabled: boolean }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.put<{ registrationEnabled: boolean }>('/settings/registration', body);
+      return data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(queryKeys.settings.registration(), data);
+      qc.invalidateQueries({ queryKey: ['auth', 'registration'] });
     },
   });
 }

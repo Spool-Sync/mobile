@@ -1,5 +1,6 @@
-// Advanced settings: OIDC single sign-on, printer integrations, and API tokens.
-// OIDC + Integrations are super-admin only; API tokens are available to everyone.
+// Advanced settings: self-service registration, OIDC single sign-on, printer
+// integrations, and API tokens. Registration, OIDC + Integrations are
+// super-admin only; API tokens are available to everyone.
 // Mirrors the web's advanced-settings feature using Paper Cards and list rows.
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Platform, StyleSheet, View } from 'react-native';
@@ -29,8 +30,10 @@ import {
   useIntegrationTypes,
   useMe,
   useOidcConfig,
+  useRegistrationSettings,
   useRevokeApiToken,
   useUpdateOidcConfig,
+  useUpdateRegistrationSettings,
   useUploadIntegrationConfig,
 } from '@/api/hooks';
 import { useAuth } from '@/auth/AuthContext';
@@ -57,6 +60,8 @@ export default function SettingsAdvancedScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         {isAdmin ? (
           <>
+            <RegistrationSection onNotify={setSnack} />
+            <Divider />
             <OidcSection onNotify={setSnack} />
             <Divider />
             <IntegrationsSection onNotify={setSnack} />
@@ -68,8 +73,8 @@ export default function SettingsAdvancedScreen() {
 
         {!isAdmin ? (
           <Text variant="bodySmall" style={styles.adminNote}>
-            Single sign-on and printer integrations are managed by an
-            administrator.
+            Registration, single sign-on and printer integrations are managed
+            by an administrator.
           </Text>
         ) : null}
       </ScrollView>
@@ -84,6 +89,54 @@ export default function SettingsAdvancedScreen() {
         </Snackbar>
       </Portal>
     </SafeAreaView>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Registration                                                        */
+/* ------------------------------------------------------------------ */
+
+function RegistrationSection({ onNotify }: { onNotify: (m: string) => void }) {
+  const { data, isLoading, error, refetch } = useRegistrationSettings();
+  const update = useUpdateRegistrationSettings();
+  const enabled = !!data?.registrationEnabled;
+
+  const onToggle = (value: boolean) => {
+    update.mutate(
+      { registrationEnabled: value },
+      {
+        onSuccess: (res) => onNotify(res.registrationEnabled ? 'Registration opened' : 'Registration closed'),
+        onError: (e) => Alert.alert('Save failed', e.message ?? 'Unable to save the registration setting.'),
+      },
+    );
+  };
+
+  return (
+    <List.Section>
+      <List.Subheader>Registration</List.Subheader>
+
+      {error ? (
+        <ErrorState error={error} onRetry={() => refetch()} />
+      ) : isLoading ? (
+        <View style={styles.sectionLoading}>
+          <ActivityIndicator />
+        </View>
+      ) : (
+        <Card mode="elevated" style={styles.card}>
+          <Card.Content>
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text variant="titleSmall">Allow anyone to create an account</Text>
+                <Text variant="bodySmall" style={styles.muted}>
+                  When off, only an administrator can add users.
+                </Text>
+              </View>
+              <Switch value={enabled} disabled={update.isPending} onValueChange={onToggle} />
+            </View>
+          </Card.Content>
+        </Card>
+      )}
+    </List.Section>
   );
 }
 

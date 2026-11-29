@@ -11,6 +11,8 @@ export const queryKeys = {
   auth: {
     // Keyed by host so switching servers re-checks SSO availability.
     oidcStatus: (host: string) => ['auth', 'oidc-status', host] as const,
+    // Keyed by host: whether that server allows self-service sign-up.
+    registrationStatus: (host: string) => ['auth', 'registration', host] as const,
   },
 
   spools: {
@@ -86,6 +88,7 @@ export const queryKeys = {
 
   settings: {
     oidcConfig: () => ['settings', 'oidc-config'] as const,
+    registration: () => ['settings', 'registration'] as const,
     integrations: {
       all: () => ['integrations'] as const,
       types: () => ['integrations', 'types'] as const,
