@@ -33,6 +33,7 @@ import { ColorSwatch } from '@/components/spools/ColorSwatch';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
 import { useAppTheme } from '@/theme';
 import { formatGrams, remainingFraction, spoolTitle } from '@/components/spools/spoolHelpers';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 /** Human label for a storage-location type. */
 function locationTypeLabel(type: string | undefined): string {
@@ -104,8 +105,9 @@ export default function StorageLocationDetailScreen() {
   const theme = useAppTheme();
 
   const locationId = storageLocationId ?? '';
-  const { data: location, isLoading, error, refetch, isFetching } =
+  const { data: location, isLoading, error, refetch } =
     useStorageLocationDetail(storageLocationId);
+  const pull = usePullRefresh(refetch);
 
   const createZone = useCreateZone();
   const updateZone = useUpdateZone();
@@ -308,7 +310,7 @@ export default function StorageLocationDetailScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl refreshing={isFetching && !isLoading} onRefresh={() => refetch()} />
+          <RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} />
         }
       >
         {/* Header */}

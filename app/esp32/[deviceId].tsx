@@ -17,7 +17,7 @@ import {
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useEsp32Device, useRegenerateEsp32DeviceToken, useUpdateEsp32Device } from '@/api/hooks';
+import { isEsp32DeviceOnline, useEsp32Device, useRegenerateEsp32DeviceToken, useUpdateEsp32Device } from '@/api/hooks';
 import type { ApiError } from '@/lib/apiClient';
 import type { DetectedChannel } from '@/types';
 import { useAppTheme, type AppTheme } from '@/theme';
@@ -193,6 +193,7 @@ export default function Esp32DeviceDetailScreen() {
           <Card.Content>
             <FieldRow label="Unique ID" value={device.uniqueDeviceId} mono />
             <FieldRow label="IP address" value={device.ipAddress || '—'} mono />
+            <FieldRow label="Status" value={isEsp32DeviceOnline(device) ? 'Online' : 'Offline'} />
             <FieldRow label="Last seen" value={timeAgo(device.lastSeen)} />
             <FieldRow label="Report token" value={device.hasDeviceToken ? 'Issued' : 'None — reports refused'} />
           </Card.Content>

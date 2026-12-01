@@ -33,6 +33,7 @@ import { getToken } from '@/lib/secureStore';
 import { useAppTheme } from '@/theme';
 import type { PrintFile, Printer, Timelapse } from '@/types';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 type Segment = 'files' | 'recordings';
 
@@ -116,7 +117,8 @@ async function openAuthedUrl(rawUrl: string): Promise<void> {
 /* ------------------------------------------------------------------ files */
 
 function FilesTab() {
-  const { data, isLoading, isFetching, error, refetch } = useFiles();
+  const { data, isLoading, error, refetch } = useFiles();
+  const pull = usePullRefresh(refetch);
   const printers = usePrinters();
   const printFile = usePrintFile();
   const deleteFile = useDeleteFile();
@@ -159,8 +161,8 @@ function FilesTab() {
           data={items}
           keyExtractor={(f) => f.fileId}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
           renderItem={({ item }) => (
             <FileCard
               file={item}
@@ -451,7 +453,8 @@ function SendToPrinterDialog({
 function RecordingsTab() {
   const router = useRouter();
   const { colors } = useAppTheme();
-  const { data, isLoading, isFetching, error, refetch } = useAllTimelapses();
+  const { data, isLoading, error, refetch } = useAllTimelapses();
+  const pull = usePullRefresh(refetch);
   const deleteTimelapse = useDeleteTimelapse();
 
   const [printerFilter, setPrinterFilter] = useState<string | null>(null);
@@ -534,8 +537,8 @@ function RecordingsTab() {
           data={items}
           keyExtractor={(t) => `${t.printerId}:${t.jobId}`}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
           renderItem={({ item }) => (
             <TimelapseCard
               item={item}

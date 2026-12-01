@@ -34,9 +34,11 @@ import type { ApiError } from '@/lib/apiClient';
 import type { CreateUserRequest, Role, UpdateUserRequest, User } from '@/types';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
 import { useAppTheme } from '@/theme';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 export default function UsersAdminScreen() {
-  const { data, isLoading, isFetching, error, refetch } = useUsers();
+  const { data, isLoading, error, refetch } = useUsers();
+  const pull = usePullRefresh(refetch);
   const { data: me } = useMe();
   const deleteUser = useDeleteUser();
 
@@ -121,8 +123,8 @@ export default function UsersAdminScreen() {
             />
           )}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
         />
       )}
 

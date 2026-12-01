@@ -22,6 +22,7 @@ import type { ApiError } from '@/lib/apiClient';
 import type { StorageLocation } from '@/types';
 import { useAppTheme } from '@/theme';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 const TYPE_OPTIONS = [
   { value: 'OPEN_SHELF', label: 'Shelf', icon: 'bookshelf' },
@@ -31,7 +32,8 @@ const TYPE_OPTIONS = [
 ];
 
 export default function StorageScreen() {
-  const { data, isLoading, isFetching, error, refetch } = useStorageLocations();
+  const { data, isLoading, error, refetch } = useStorageLocations();
+  const pull = usePullRefresh(refetch);
   const items = data ?? [];
 
   const createLocation = useCreateStorageLocation();
@@ -88,8 +90,8 @@ export default function StorageScreen() {
           keyExtractor={(l) => l.storageLocationId}
           renderItem={({ item }) => <StorageLocationCard item={item} />}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
         />
       )}
 

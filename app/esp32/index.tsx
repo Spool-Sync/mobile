@@ -13,11 +13,12 @@ import {
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useDeleteEsp32Device, useEsp32Devices } from '@/api/hooks';
+import { isEsp32DeviceOnline, useDeleteEsp32Device, useEsp32Devices } from '@/api/hooks';
 import type { ApiError } from '@/lib/apiClient';
 import type { Esp32Device } from '@/types';
 import { useAppTheme } from '@/theme';
 import { EmptyState, ErrorState, SpoolListSkeleton } from '@/components/spools/StateViews';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 /** Relative "time ago" formatting for lastSeen timestamps. */
 function timeAgo(iso: string | null | undefined): string {
@@ -40,7 +41,8 @@ export default function Esp32DevicesListScreen() {
   const router = useRouter();
   const { colors } = useAppTheme();
 
-  const { data, isLoading, isFetching, error, refetch } = useEsp32Devices();
+  const { data, isLoading, error, refetch } = useEsp32Devices();
+  const pull = usePullRefresh(refetch);
   const deleteDevice = useDeleteEsp32Device();
 
   const [pendingDelete, setPendingDelete] = useState<Esp32Device | null>(null);
@@ -91,8 +93,8 @@ export default function Esp32DevicesListScreen() {
             />
           )}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
         />
       )}
 
@@ -141,8 +143,7 @@ function DeviceCard({
 }) {
   const { colors } = useAppTheme();
   const channelCount = device.spoolHolders?.length ?? 0;
-  const online =
-    device.lastSeen != null && Date.now() - new Date(device.lastSeen).getTime() < 5 * 60 * 1000;
+  const online = isEsp32DeviceOnline(device);
 
   return (
     <Card mode="elevated" style={styles.card} onPress={onPress}>

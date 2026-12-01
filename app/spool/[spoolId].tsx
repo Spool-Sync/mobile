@@ -47,6 +47,7 @@ import {
   spoolTitle,
 } from '@/components/spools/spoolHelpers';
 import { useAppTheme } from '@/theme';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 type DialogKind = 'weight' | 'status' | 'nfc' | 'delete' | null;
 
@@ -61,7 +62,8 @@ export default function SpoolDetailScreen() {
   const router = useRouter();
   const theme = useAppTheme();
 
-  const { data: spool, isLoading, isFetching, error, refetch } = useSpool(spoolId);
+  const { data: spool, isLoading, error, refetch } = useSpool(spoolId);
+  const pull = usePullRefresh(refetch);
   const history = useSpoolHistory(spoolId);
 
   const updateWeight = useUpdateWeight();
@@ -229,7 +231,7 @@ export default function SpoolDetailScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl refreshing={isFetching && !isLoading} onRefresh={() => refetch()} />
+          <RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} />
         }
       >
         {/* Header + weight summary */}

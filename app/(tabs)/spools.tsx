@@ -18,6 +18,7 @@ import { useSpoolScan } from '@/components/scan/useSpoolScan';
 import { FilterSheet, activeFilterCount } from '@/components/spools/FilterSheet';
 import { SpoolCard } from '@/components/spools/SpoolCard';
 import { EmptyState, ErrorState, SpoolListSkeleton } from '@/components/spools/StateViews';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 const PAGE_SIZE = 20;
 
@@ -89,6 +90,7 @@ export default function SpoolsScreen() {
     });
 
   const { data, isLoading, isFetching, error, refetch } = useSpools(params);
+  const pull = usePullRefresh(refetch);
   const filters = useSpoolFilters();
 
   const items = data?.items ?? [];
@@ -185,8 +187,8 @@ export default function SpoolsScreen() {
           keyExtractor={(s) => s.spoolId}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
           onEndReachedThreshold={0.4}
           onEndReached={() => {
             if (hasMore && !isFetching) setPage((p) => p + 1);

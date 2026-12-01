@@ -18,7 +18,6 @@ let currentToken = '';
 const SPOOL_EVENTS = [
   'spool:created',
   'spool:updated',
-  'spool:update',
   'spool:deleted',
   'spool:spent',
   'inventory:low_stock_alert',
@@ -43,11 +42,29 @@ const STORAGE_EVENTS = [
   'storageLocation:deleted',
 ];
 const FILAMENT_EVENTS = ['filamentType:created', 'filamentType:updated', 'filamentType:deleted'];
+// esp32Device:presence is a board's WebSocket connecting or dropping.
+const ESP32_EVENTS = ['esp32Device:created', 'esp32Device:updated', 'esp32Device:deleted', 'esp32Device:presence'];
 
 function invalidate(keys: readonly (readonly unknown[])[]) {
   for (const key of keys) {
     queryClient.invalidateQueries({ queryKey: key });
   }
+}
+
+// `spool:update` also fires on every ESP32 scale report (each weight change and
+// a 60 s heartbeat per holder). Readings from a holder with no spool on it carry
+// no spoolId and change nothing we cache, so skip them; the rest are coalesced
+// so a scale settling under a spool can't trigger a refetch storm.
+const SPOOL_UPDATE_COALESCE_MS = 3000;
+let spoolUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onSpoolUpdate(payload: { spoolId?: string | null } | undefined) {
+  if (!payload?.spoolId) return;
+  if (spoolUpdateTimer) return;
+  spoolUpdateTimer = setTimeout(() => {
+    spoolUpdateTimer = null;
+    invalidate([queryKeys.spools.all()]);
+  }, SPOOL_UPDATE_COALESCE_MS);
 }
 
 /**
@@ -74,6 +91,7 @@ export function connectSocket(host: string, token: string): void {
 
   const spoolKeys = [queryKeys.spools.all()];
   SPOOL_EVENTS.forEach((e) => socket!.on(e, () => invalidate(spoolKeys)));
+  socket.on('spool:update', onSpoolUpdate);
   // Printer/holder changes also move spools between tools, so refresh spools too.
   PRINTER_EVENTS.forEach((e) =>
     socket!.on(e, () => invalidate([queryKeys.printers(), queryKeys.spools.all()])),
@@ -84,6 +102,7 @@ export function connectSocket(host: string, token: string): void {
   FILAMENT_EVENTS.forEach((e) =>
     socket!.on(e, () => invalidate([queryKeys.filamentTypes(), queryKeys.spools.all()])),
   );
+  ESP32_EVENTS.forEach((e) => socket!.on(e, () => invalidate([queryKeys.esp32Devices.all()])));
 }
 
 /**
@@ -192,6 +211,10 @@ export function subscribeHolderWeights(
 
 /** Tear down the socket connection (on logout / host change). */
 export function disconnectSocket(): void {
+  if (spoolUpdateTimer) {
+    clearTimeout(spoolUpdateTimer);
+    spoolUpdateTimer = null;
+  }
   if (socket) {
     socket.removeAllListeners();
     socket.disconnect();

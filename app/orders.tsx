@@ -37,6 +37,7 @@ import { useAppTheme } from '@/theme';
 import { OrderStatusChip } from '@/components/spools/OrderStatusChip';
 import { EmptyState, ErrorState, SpoolListSkeleton } from '@/components/spools/StateViews';
 import { formatDate, safeColorHex } from '@/components/spools/spoolHelpers';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 // Order procurement statuses, matching the backend contract.
 const ORDER_STATUS_OPTIONS: OrderStatus[] = [
@@ -71,7 +72,8 @@ export default function OrdersScreen() {
   const { colors } = useAppTheme();
 
   const [statusFilter, setStatusFilter] = useState<OrderStatus | undefined>();
-  const { data, isLoading, isFetching, error, refetch } = useOrders(statusFilter);
+  const { data, isLoading, error, refetch } = useOrders(statusFilter);
+  const pull = usePullRefresh(refetch);
 
   const [formVisible, setFormVisible] = useState(false);
   const [editing, setEditing] = useState<Order | null>(null);
@@ -192,8 +194,8 @@ export default function OrdersScreen() {
             />
           )}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
         />
       )}
 

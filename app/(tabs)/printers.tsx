@@ -7,10 +7,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFirmwareUpdates, usePrinters } from '@/api/hooks';
 import { PrinterCard } from '@/components/printers/PrinterCard';
 import { EmptyState, ErrorState } from '@/components/spools/StateViews';
+import { usePullRefresh } from '@/lib/usePullRefresh';
 
 export default function PrintersScreen() {
   const router = useRouter();
-  const { data, isLoading, isFetching, error, refetch } = usePrinters();
+  const { data, isLoading, error, refetch } = usePrinters();
+  const pull = usePullRefresh(refetch);
   // Firmware badges, keyed by printerId. Non-blocking: a failure just hides badges.
   const { data: firmwareUpdates } = useFirmwareUpdates();
   const items = data ?? [];
@@ -37,8 +39,8 @@ export default function PrintersScreen() {
             />
           )}
           contentContainerStyle={styles.listContent}
-          onRefresh={() => refetch()}
-          refreshing={isFetching && !isLoading}
+          onRefresh={pull.onRefresh}
+          refreshing={pull.refreshing}
         />
       )}
     </SafeAreaView>
