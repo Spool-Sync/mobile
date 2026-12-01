@@ -34,7 +34,7 @@ export default function SpoolsScreen() {
   const [orderStatus, setOrderStatus] = useState<OrderStatus | undefined>();
   const [locationId, setLocationId] = useState<string | undefined>();
   const [includeSpent, setIncludeSpent] = useState(false);
-  const [sortBy, setSortBy] = useState('dateAdded');
+  const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [filterOpen, setFilterOpen] = useState(false);
 

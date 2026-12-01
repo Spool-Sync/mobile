@@ -14,10 +14,14 @@ export interface SortField {
 }
 
 export const SORT_FIELDS: SortField[] = [
-  { label: 'Date Added', value: 'dateAdded' },
-  { label: 'Weight', value: 'currentWeight_g' },
+  // Values are the backend's sortBy keys (GET /spools).
+  { label: 'Date Added', value: 'createdAt' },
+  { label: 'Weight', value: 'weight' },
   { label: 'Brand', value: 'brand' },
-  { label: 'Color', value: 'color' },
+  { label: 'Material', value: 'material' },
+  { label: 'Status', value: 'orderStatus' },
+  { label: 'NFC Tag', value: 'nfcTagId' },
+  { label: 'Color', value: 'hue' },
 ];
 
 interface FilterSheetProps {

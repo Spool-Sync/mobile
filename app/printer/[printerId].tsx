@@ -1165,7 +1165,7 @@ function SpoolPickerModal({
   const visible = holder !== null;
   const assign = useAssignSpoolToHolder();
   const { data, isLoading } = useSpools(
-    visible ? { pageSize: 100, sortBy: 'dateAdded', sortOrder: 'desc' } : undefined,
+    visible ? { pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } : undefined,
   );
 
   const items = useMemo(() => data?.items ?? [], [data]);
