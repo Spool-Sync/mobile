@@ -1218,6 +1218,15 @@ export function useBeginReload(): UseMutationResult<Printer, ApiError, string> {
 
 // ---- ESP32 devices -------------------------------------------------------
 
+/**
+ * Whether a board is connected right now: the server's live WebSocket state,
+ * or, from a server too old to send it, a report within the last 5 minutes.
+ */
+export function isEsp32DeviceOnline(device: Esp32Device, now: number = Date.now()): boolean {
+  if (typeof device.online === 'boolean') return device.online;
+  return device.lastSeen != null && now - new Date(device.lastSeen).getTime() < 5 * 60 * 1000;
+}
+
 export function useEsp32Devices(): UseQueryResult<Esp32Device[], ApiError> {
   return useQuery({
     queryKey: queryKeys.esp32Devices.list(),

@@ -441,6 +441,8 @@ export interface Esp32Device {
   /** Whether a report token has been issued (the token itself is never returned). */
   hasDeviceToken?: boolean;
   ipAddress: string | null;
+  /** Live WebSocket connection right now (absent from older servers). */
+  online?: boolean;
   lastSeen: string | null;
   detectedChannels: DetectedChannel[] | null;
   spoolHolders?: Array<{
