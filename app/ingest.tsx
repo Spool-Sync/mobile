@@ -118,6 +118,8 @@ export default function IngestScreen(): React.ReactElement {
     [params.prefill],
   );
   const hasOptIdentity = !!(opt?.brand && opt?.materialType);
+  // The tag was just scanned here, so we know whether it held OpenPrintTag data.
+  const nfcTagFormat = opt ? 'OPENPRINTTAG' : 'NFC';
   const [useManual, setUseManual] = useState(false);
 
   const [mode, setMode] = useState<Mode>('create');
@@ -269,7 +271,7 @@ export default function IngestScreen(): React.ReactElement {
         setCreatedSpoolId(spoolId);
       }
       if (nfcTagId) {
-        await linkNfc.mutateAsync({ spoolId, body: { nfcTagId } });
+        await linkNfc.mutateAsync({ spoolId, body: { nfcTagId, nfcTagFormat } });
       }
       goToSpool(spoolId);
     } catch (err) {
@@ -288,7 +290,7 @@ export default function IngestScreen(): React.ReactElement {
       return;
     }
     try {
-      await linkNfc.mutateAsync({ spoolId: selectedSpool.spoolId, body: { nfcTagId } });
+      await linkNfc.mutateAsync({ spoolId: selectedSpool.spoolId, body: { nfcTagId, nfcTagFormat } });
       goToSpool(selectedSpool.spoolId);
     } catch (err) {
       setSubmitError(linkErrorMessage(err as ApiError));

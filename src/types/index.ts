@@ -234,6 +234,8 @@ export interface Spool {
   dateAdded: string;
   currentLocationId?: string;
   nfcTagId?: string | null;
+  /** OPENPRINTTAG | NFC (plain, UID only); null = no tag or format not recorded. */
+  nfcTagFormat?: NfcTagFormat | null;
   orderStatus: OrderStatus;
   status: SpoolLifecycleStatus;
   notes?: string;
@@ -379,8 +381,12 @@ export interface AssociateLocationRequest {
   [key: string]: unknown;
 }
 
+export type NfcTagFormat = 'OPENPRINTTAG' | 'NFC';
+
 export interface LinkNfcRequest {
   nfcTagId: string;
+  /** What the tag carries, as this device read it. Omit when not scanned. */
+  nfcTagFormat?: NfcTagFormat;
 }
 
 export interface MarkSpentRequest {

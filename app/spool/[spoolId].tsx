@@ -48,6 +48,7 @@ import {
 } from '@/components/spools/spoolHelpers';
 import { useAppTheme } from '@/theme';
 import { usePullRefresh } from '@/lib/usePullRefresh';
+import { nfcTagFormatDescription, nfcTagFormatIcon, nfcTagFormatLabel } from '@/lib/nfcTagFormat';
 
 type DialogKind = 'weight' | 'status' | 'nfc' | 'delete' | null;
 
@@ -271,8 +272,8 @@ export default function SpoolDetailScreen() {
                 </Chip>
               ) : null}
               {spool.nfcTagId ? (
-                <Chip compact icon="nfc" style={{ backgroundColor: theme.colors.primaryContainer }}>
-                  Linked
+                <Chip compact icon={nfcTagFormatIcon(spool.nfcTagFormat)} style={{ backgroundColor: theme.colors.primaryContainer }}>
+                  {nfcTagFormatLabel(spool.nfcTagFormat)}
                 </Chip>
               ) : null}
             </View>
@@ -432,6 +433,9 @@ export default function SpoolDetailScreen() {
             <FieldRow label="Lifecycle" value={spool.status} />
             <FieldRow label="Date added" value={formatDate(spool.dateAdded)} />
             <FieldRow label="NFC tag" value={spool.nfcTagId || 'Not linked'} mono={!!spool.nfcTagId} />
+            {spool.nfcTagId ? (
+              <FieldRow label="Tag format" value={nfcTagFormatDescription(spool.nfcTagFormat)} />
+            ) : null}
             {spool.notes ? <FieldRow label="Notes" value={spool.notes} /> : null}
             <FieldRow label="Created" value={formatDateTime(spool.createdAt)} />
             <FieldRow label="Updated" value={formatDateTime(spool.updatedAt)} />

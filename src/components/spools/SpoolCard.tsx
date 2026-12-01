@@ -8,6 +8,7 @@ import type { Spool } from '@/types';
 import { useAppTheme } from '@/theme';
 
 import { SpoolAssignSheet, type AssignMode } from './SpoolAssignSheet';
+import { nfcTagFormatIcon } from '@/lib/nfcTagFormat';
 import { formatGrams, remainingFraction, safeColorHex, spoolTitle } from './spoolHelpers';
 
 interface SpoolCardProps {
@@ -96,7 +97,7 @@ function SpoolCardComponent({ spool, onPress }: SpoolCardProps) {
                     {isSpent ? 'Spent' : `${formatGrams(spool.currentWeight_g)} remaining`}
                   </Text>
                 </View>
-                {isLinked ? <Icon source="nfc" size={20} color={theme.colors.primary} /> : null}
+                {isLinked ? <Icon source={nfcTagFormatIcon(spool.nfcTagFormat)} size={20} color={theme.colors.primary} /> : null}
               </View>
 
               {frac != null ? (
