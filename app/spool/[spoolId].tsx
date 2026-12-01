@@ -35,6 +35,7 @@ import { ColorSwatch } from '@/components/spools/ColorSwatch';
 import { OrderStatusChip } from '@/components/spools/OrderStatusChip';
 import { SpoolAssignSheet, type AssignMode } from '@/components/spools/SpoolAssignSheet';
 import { ErrorState } from '@/components/spools/StateViews';
+import { UpdateWeightDialog } from '@/components/spools/UpdateWeightDialog';
 import { WeightHistoryList } from '@/components/spools/WeightHistoryList';
 import { useLinkTagByScan, useWriteOpenPrintTag } from '@/components/spools/writeOpenPrintTag';
 import {
@@ -73,7 +74,6 @@ export default function SpoolDetailScreen() {
   const linkByScan = useLinkTagByScan();
 
   const [dialog, setDialog] = useState<DialogKind>(null);
-  const [weightInput, setWeightInput] = useState('');
   const [nfcInput, setNfcInput] = useState('');
   const [snack, setSnack] = useState<string | null>(null);
   const [assignMode, setAssignMode] = useState<AssignMode>(null);
@@ -149,12 +149,7 @@ export default function SpoolDetailScreen() {
 
   const closeDialog = () => setDialog(null);
 
-  const submitWeight = () => {
-    const value = Number(weightInput);
-    if (!Number.isFinite(value) || value < 0) {
-      setSnack('Enter a valid weight in grams.');
-      return;
-    }
+  const submitWeight = (value: number) => {
     updateWeight.mutate(
       { spoolId: id, body: { weight_g: value } },
       {
@@ -334,7 +329,6 @@ export default function SpoolDetailScreen() {
               mode="contained"
               icon="scale"
               onPress={() => {
-                setWeightInput(String(Math.round(spool.currentWeight_g)));
                 setDialog('weight');
               }}
             >
@@ -487,27 +481,15 @@ export default function SpoolDetailScreen() {
       />
 
       <Portal>
-        {/* Update weight */}
-        <Dialog visible={dialog === 'weight'} onDismiss={closeDialog}>
-          <Dialog.Title>Update weight</Dialog.Title>
-          <Dialog.Content>
-            <TextInput
-              label="Weight (g)"
-              mode="outlined"
-              keyboardType="numeric"
-              value={weightInput}
-              onChangeText={setWeightInput}
-              autoFocus
-            />
-            <HelperText type="info">Total current weight of the spool in grams.</HelperText>
-          </Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={closeDialog}>Cancel</Button>
-            <Button loading={updateWeight.isPending} onPress={submitWeight}>
-              Save
-            </Button>
-          </Dialog.Actions>
-        </Dialog>
+        {/* Update weight — defaults to a scale picker when an ESP32 scale is online */}
+        <UpdateWeightDialog
+          visible={dialog === 'weight'}
+          spool={spool}
+          loading={updateWeight.isPending}
+          onDismiss={closeDialog}
+          onSubmit={submitWeight}
+          onInvalid={setSnack}
+        />
 
         {/* Update status */}
         <Dialog visible={dialog === 'status'} onDismiss={closeDialog}>

@@ -445,6 +445,41 @@ export function useIngestStations(): UseQueryResult<SpoolHolder[], ApiError> {
   });
 }
 
+/**
+ * ESP32 heartbeats every 60 s (and reports on every change), so a board that
+ * hasn't been heard from in 3 minutes is treated as offline.
+ */
+export const SCALE_ONLINE_WINDOW_MS = 3 * 60 * 1000;
+
+/** True when the holder has a load cell on an ESP32 board that reported recently. */
+export function isScaleOnline(holder: SpoolHolder, now: number = Date.now()): boolean {
+  if (!holder.hasLoadCell || !holder.esp32Device?.lastSeen) return false;
+  const seen = new Date(holder.esp32Device.lastSeen).getTime();
+  return Number.isFinite(seen) && now - seen <= SCALE_ONLINE_WINDOW_MS;
+}
+
+/**
+ * Load-cell holders whose ESP32 board is currently online. Polls while enabled
+ * so a board dropping offline (or coming back) is reflected. Users without
+ * spool_holders:view get an error and simply fall back to manual entry.
+ */
+export function useOnlineScales(enabled = true): UseQueryResult<SpoolHolder[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.spoolHolders.scales(),
+    enabled,
+    retry: false,
+    refetchInterval: enabled ? 30_000 : false,
+    queryFn: async () => {
+      const { data } = await apiClient.get<SpoolHolder[]>('/spool-holders');
+      return data;
+    },
+    select: (holders) => {
+      const now = Date.now();
+      return holders.filter((h) => isScaleOnline(h, now));
+    },
+  });
+}
+
 export function useFilamentBrands(): UseQueryResult<string[], ApiError> {
   return useQuery({
     queryKey: queryKeys.filamentTypes.brands(),

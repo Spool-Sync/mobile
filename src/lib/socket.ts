@@ -166,6 +166,30 @@ export function subscribeIngestUpdates(onUpdate: (u: IngestUpdate) => void): () 
   return () => s.off('ingest:update', handler);
 }
 
+export interface HolderWeightUpdate {
+  spoolHolderId: string;
+  currentWeight_g: number;
+}
+
+/**
+ * Subscribe to live load-cell readings. The backend emits `spool:update`
+ * (with spoolHolderId + currentWeight_g) on every ESP32 report for any holder,
+ * so this covers ingest points and printer-slot scales alike.
+ */
+export function subscribeHolderWeights(
+  onUpdate: (u: HolderWeightUpdate) => void,
+): () => void {
+  if (!socket) return () => {};
+  const s = socket;
+  const handler = (u: { spoolHolderId?: string; currentWeight_g?: number | null }) => {
+    if (u?.spoolHolderId && typeof u.currentWeight_g === 'number') {
+      onUpdate({ spoolHolderId: u.spoolHolderId, currentWeight_g: u.currentWeight_g });
+    }
+  };
+  s.on('spool:update', handler);
+  return () => s.off('spool:update', handler);
+}
+
 /** Tear down the socket connection (on logout / host change). */
 export function disconnectSocket(): void {
   if (socket) {

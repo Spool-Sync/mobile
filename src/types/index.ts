@@ -159,6 +159,14 @@ export interface SpoolHolder {
   hasNfc?: boolean;
   currentWeight_g?: number | null;
   nfcTagId?: string | null;
+  /** The ESP32 scale board this holder's sensors are wired to (spool-holders endpoint). */
+  esp32Device?: {
+    deviceId: string;
+    name: string;
+    uniqueDeviceId?: string;
+    ipAddress?: string | null;
+    lastSeen: string | null;
+  } | null;
   [key: string]: unknown;
 }
 

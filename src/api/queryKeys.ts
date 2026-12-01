@@ -55,6 +55,11 @@ export const queryKeys = {
     detail: (orderId: string) => ['orders', 'detail', orderId] as const,
   },
 
+  spoolHolders: {
+    all: () => ['spool-holders'] as const,
+    scales: () => ['spool-holders', 'scales'] as const,
+  },
+
   esp32Devices: {
     all: () => ['esp32-devices'] as const,
     list: () => ['esp32-devices', 'list'] as const,
