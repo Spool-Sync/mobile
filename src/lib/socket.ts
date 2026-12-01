@@ -103,6 +103,8 @@ export function connectSocket(host: string, token: string): void {
     socket!.on(e, () => invalidate([queryKeys.filamentTypes(), queryKeys.spools.all()])),
   );
   ESP32_EVENTS.forEach((e) => socket!.on(e, () => invalidate([queryKeys.esp32Devices.all()])));
+  // A board connecting or dropping changes which scales are online.
+  socket.on('esp32Device:presence', () => invalidate([queryKeys.spoolHolders.scales()]));
 }
 
 /**

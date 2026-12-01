@@ -453,7 +453,10 @@ export const SCALE_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 
 /** True when the holder has a load cell on an ESP32 board that reported recently. */
 export function isScaleOnline(holder: SpoolHolder, now: number = Date.now()): boolean {
-  if (!holder.hasLoadCell || !holder.esp32Device?.lastSeen) return false;
+  if (!holder.hasLoadCell || !holder.esp32Device) return false;
+  // Live WebSocket presence from the server; older servers only send lastSeen.
+  if (typeof holder.esp32Device.online === 'boolean') return holder.esp32Device.online;
+  if (!holder.esp32Device.lastSeen) return false;
   const seen = new Date(holder.esp32Device.lastSeen).getTime();
   return Number.isFinite(seen) && now - seen <= SCALE_ONLINE_WINDOW_MS;
 }

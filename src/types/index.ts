@@ -165,6 +165,8 @@ export interface SpoolHolder {
     name: string;
     uniqueDeviceId?: string;
     ipAddress?: string | null;
+    /** Live WebSocket connection right now (absent from older servers). */
+    online?: boolean;
     lastSeen: string | null;
   } | null;
   [key: string]: unknown;
