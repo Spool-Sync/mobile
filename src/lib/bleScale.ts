@@ -1,0 +1,255 @@
+/**
+ * Live weight straight from a SpoolSync scale over Bluetooth LE.
+ *
+ * The quad-scale firmware advertises as "SpoolSync-<first 8 chars of its
+ * uniqueDeviceId>" and notifies a 12-byte reading on every load-cell read
+ * (~0.8 s), which is faster than the server path and works without WiFi.
+ * Calibration stays on the server: callers apply the holder's
+ * loadCellOffset / loadCellScale to `raw`.
+ *
+ * Protocol (keep in sync with firmware/quad_scale/src/main.cpp and the web
+ * src/utils/bleScale.js):
+ *   READING  u8 version(1) u8 channel u8 flags(bit0 imbalance) u8 reserved
+ *            u32 seq  i32 raw_adc   (little-endian)
+ *   INFO     JSON {"deviceId","fw","channels"}
+ */
+import { useEffect, useRef, useState } from 'react';
+import { PermissionsAndroid, Platform } from 'react-native';
+import type { BleManager, Device, Subscription } from 'react-native-ble-plx';
+
+export const BLE_SCALE_SERVICE = '80e33eb7-a0e4-4579-8e39-7fc9a6a273dd';
+export const BLE_SCALE_READING = '42468394-3e4b-46c6-96e3-e69c378fef7f';
+export const BLE_SCALE_INFO = '7f2ee069-4d75-4bbe-8a4e-f8fc5da35db9';
+
+export type BleScaleStatus =
+  | 'unavailable' // native module missing (dev client built before BLE was added) or no adapter
+  | 'off' // Bluetooth turned off
+  | 'denied' // permission refused
+  | 'scanning'
+  | 'connecting'
+  | 'connected'
+  | 'not-found';
+
+export interface BleScaleReading {
+  raw: number;
+  channel: number;
+  imbalance: boolean;
+  seq: number;
+  at: number;
+}
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/[^A-Za-z0-9+/]/g, '');
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let buf = 0;
+  let bits = 0;
+  let o = 0;
+  for (const ch of clean) {
+    buf = (buf << 6) | B64.indexOf(ch);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[o++] = (buf >> bits) & 0xff;
+    }
+  }
+  return out.subarray(0, o);
+}
+
+export function decodeScaleReading(b64: string): BleScaleReading | null {
+  const b = base64ToBytes(b64);
+  if (b.length < 12 || b[0] !== 1) return null;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  return {
+    channel: b[1],
+    imbalance: (b[2] & 0x01) !== 0,
+    seq: v.getUint32(4, true),
+    raw: v.getInt32(8, true),
+    at: Date.now(),
+  };
+}
+
+function decodeText(b64: string): string {
+  const bytes = base64ToBytes(b64);
+  let s = '';
+  for (const c of bytes) s += String.fromCharCode(c);
+  return s;
+}
+
+/** The scale's advertised name for a device id. */
+export function scaleBleName(uniqueDeviceId: string): string {
+  return `SpoolSync-${uniqueDeviceId.slice(0, 8)}`;
+}
+
+let manager: BleManager | null | undefined;
+
+/**
+ * Lazily create the BleManager. Returns null when the native module isn't in
+ * this build (an older dev client), so the app keeps working without BLE.
+ */
+function getManager(): BleManager | null {
+  if (manager !== undefined) return manager;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { BleManager: Manager } = require('react-native-ble-plx') as typeof import('react-native-ble-plx');
+    manager = new Manager();
+  } catch {
+    manager = null;
+  }
+  return manager;
+}
+
+async function ensurePermissions(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  if (Platform.Version >= 31) {
+    const res = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+    ]);
+    return Object.values(res).every((r) => r === PermissionsAndroid.RESULTS.GRANTED);
+  }
+  const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  return r === PermissionsAndroid.RESULTS.GRANTED;
+}
+
+const SCAN_TIMEOUT_MS = 15_000;
+const RETRY_MS = 10_000;
+
+/**
+ * Find the scale with this uniqueDeviceId nearby, connect and stream its
+ * readings for `channel`. Disconnects on unmount; reconnects if the link drops.
+ */
+export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
+  const [status, setStatus] = useState<BleScaleStatus>('scanning');
+  const [reading, setReading] = useState<BleScaleReading | null>(null);
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+
+  useEffect(() => {
+    if (!uniqueDeviceId) return;
+    const ble = getManager();
+    if (!ble) {
+      setStatus('unavailable');
+      return;
+    }
+
+    let cancelled = false;
+    let device: Device | null = null;
+    let subs: Subscription[] = [];
+    let scanTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const wanted = scaleBleName(uniqueDeviceId);
+
+    const cleanupLink = () => {
+      subs.forEach((s) => s.remove());
+      subs = [];
+    };
+
+    const retryLater = () => {
+      if (cancelled) return;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(scan, RETRY_MS);
+    };
+
+    const connect = async (found: Device) => {
+      setStatus('connecting');
+      try {
+        const d = await found.connect({ timeout: 10_000 });
+        if (cancelled) {
+          await d.cancelConnection().catch(() => {});
+          return;
+        }
+        await d.discoverAllServicesAndCharacteristics();
+        // The name only carries a prefix — confirm the full id before trusting it.
+        const info = await d.readCharacteristicForService(BLE_SCALE_SERVICE, BLE_SCALE_INFO);
+        const parsed = info.value ? JSON.parse(decodeText(info.value)) : null;
+        if (parsed?.deviceId !== uniqueDeviceId) {
+          await d.cancelConnection().catch(() => {});
+          setStatus('not-found');
+          retryLater();
+          return;
+        }
+        device = d;
+        setStatus('connected');
+        subs.push(
+          d.onDisconnected(() => {
+            cleanupLink();
+            device = null;
+            if (!cancelled) {
+              setStatus('scanning');
+              scan();
+            }
+          }),
+        );
+        subs.push(
+          d.monitorCharacteristicForService(BLE_SCALE_SERVICE, BLE_SCALE_READING, (err, ch) => {
+            if (err || !ch?.value) return;
+            const r = decodeScaleReading(ch.value);
+            if (r && r.channel === channelRef.current) setReading(r);
+          }),
+        );
+      } catch {
+        if (!cancelled) {
+          setStatus('not-found');
+          retryLater();
+        }
+      }
+    };
+
+    const scan = () => {
+      if (cancelled) return;
+      setStatus('scanning');
+      clearTimeout(scanTimer);
+      ble.startDeviceScan([BLE_SCALE_SERVICE], null, (err, d) => {
+        if (cancelled) return;
+        if (err) {
+          ble.stopDeviceScan();
+          setStatus('not-found');
+          retryLater();
+          return;
+        }
+        if (d && (d.name === wanted || d.localName === wanted)) {
+          clearTimeout(scanTimer);
+          ble.stopDeviceScan();
+          void connect(d);
+        }
+      });
+      scanTimer = setTimeout(() => {
+        ble.stopDeviceScan();
+        if (!cancelled && !device) {
+          setStatus('not-found');
+          retryLater();
+        }
+      }, SCAN_TIMEOUT_MS);
+    };
+
+    const stateSub = ble.onStateChange(async (state) => {
+      if (cancelled) return;
+      if (state === 'PoweredOn') {
+        if (!(await ensurePermissions())) {
+          setStatus('denied');
+          return;
+        }
+        if (!device) scan();
+      } else if (state === 'PoweredOff') {
+        ble.stopDeviceScan();
+        setStatus('off');
+      } else if (state === 'Unsupported' || state === 'Unauthorized') {
+        setStatus(state === 'Unauthorized' ? 'denied' : 'unavailable');
+      }
+    }, true);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(scanTimer);
+      clearTimeout(retryTimer);
+      stateSub.remove();
+      ble.stopDeviceScan();
+      cleanupLink();
+      device?.cancelConnection().catch(() => {});
+    };
+  }, [uniqueDeviceId]);
+
+  return { status, reading };
+}

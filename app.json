@@ -47,7 +47,16 @@
           "systemCodes": []
         }
       ],
-      "expo-font"
+      "expo-font",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [],
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "SpoolSync uses Bluetooth to read live weight from nearby SpoolSync scales."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

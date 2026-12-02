@@ -20,6 +20,7 @@ import { subscribeHolderReadings } from '@/lib/socket';
 import { useAppTheme } from '@/theme';
 import { ErrorState } from '@/components/spools/StateViews';
 import { assignmentMeta } from '@/lib/holderAssignment';
+import { useBleScale, type BleScaleStatus } from '@/lib/bleScale';
 
 /** Empty-spool weight when neither the spool nor its filament type sets one (web default). */
 const DEFAULT_SPOOL_CORE_G = 200;
@@ -45,6 +46,23 @@ export default function SpoolHolderDetailScreen() {
     setLiveRawAdc(holder.lastRawAdc ?? null);
     setLiveNfcTagId(holder.nfcTagId ?? null);
   }, [holder]);
+
+  // Faster path: the scale's own BLE readings (~0.8 s, no server round trip).
+  const ble = useBleScale(
+    holder?.hasLoadCell ? holder.esp32Device?.uniqueDeviceId : undefined,
+    holder?.channel ?? 0,
+  );
+  const [bleWeight, setBleWeight] = useState<number | null>(null);
+  useEffect(() => {
+    const r = ble.reading;
+    if (!r || !holder) return;
+    const scale = holder.loadCellScale ?? 1;
+    const w = (r.raw - (holder.loadCellOffset ?? 0)) / (scale || 1);
+    // Light smoothing of single reads; jump straight to big changes (spool on/off).
+    setBleWeight((prev) => (prev === null || Math.abs(w - prev) > 20 ? w : prev * 0.5 + w * 0.5));
+  }, [ble.reading, holder]);
+  const bleLive = ble.status === 'connected' && ble.reading !== null && bleWeight !== null;
+  const shownWeight = bleLive ? bleWeight : liveWeight;
 
   useEffect(
     () =>
@@ -155,14 +173,15 @@ export default function SpoolHolderDetailScreen() {
             {holder.hasLoadCell ? (
               <>
                 <Text variant="displaySmall" style={styles.bold}>
-                  {liveWeight !== null ? Math.round(liveWeight) : '—'}
+                  {shownWeight !== null ? Math.round(shownWeight) : '—'}
                   <Text variant="titleMedium" style={{ color: colors.onSurfaceVariant }}>
                     {' '}g
                   </Text>
                 </Text>
-                {liveWeight !== null && spool && (
+                <BleBadge status={ble.status} live={bleLive} />
+                {shownWeight !== null && spool && (
                   <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
-                    ≈ {Math.round(Math.max(0, liveWeight - coreWeight))}g filament · {coreWeight}g
+                    ≈ {Math.round(Math.max(0, shownWeight - coreWeight))}g filament · {coreWeight}g
                     spool core
                   </Text>
                 )}
@@ -390,3 +409,30 @@ const styles = StyleSheet.create({
   fieldLabel: { width: 100 },
   fieldValue: { flex: 1 },
 });
+
+/** Where the weight comes from: the scale over Bluetooth, or the server. */
+function BleBadge({ status, live }: { status: BleScaleStatus; live: boolean }) {
+  const { colors } = useAppTheme();
+  if (status === 'unavailable') return null;
+  const label = live
+    ? 'Live via Bluetooth'
+    : status === 'scanning' || status === 'connecting'
+      ? 'Looking for the scale over Bluetooth…'
+      : status === 'off'
+        ? 'Bluetooth is off · via server'
+        : status === 'denied'
+          ? 'Bluetooth permission denied · via server'
+          : 'Via server';
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+      <Icon
+        source={live ? 'bluetooth-connect' : 'bluetooth-off'}
+        size={14}
+        color={live ? colors.primary : colors.onSurfaceVariant}
+      />
+      <Text variant="labelSmall" style={{ color: live ? colors.primary : colors.onSurfaceVariant }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
