@@ -159,6 +159,17 @@ export interface SpoolHolder {
   hasNfc?: boolean;
   currentWeight_g?: number | null;
   nfcTagId?: string | null;
+  /** ACTIVE (live sensors) or PASSIVE. */
+  type?: 'ACTIVE' | 'PASSIVE' | (string & {});
+  /** Load-cell channel on the ESP32 board. */
+  channel?: number | null;
+  nfcReaderChannel?: number | null;
+  /** Last raw ADC reading and the calibration that turns it into grams. */
+  lastRawAdc?: number | null;
+  loadCellOffset?: number | null;
+  loadCellScale?: number | null;
+  attachedPrinter?: { printerId: string; name: string } | null;
+  storageLocation?: { storageLocationId: string; name: string } | null;
   /** The ESP32 scale board this holder's sensors are wired to (spool-holders endpoint). */
   esp32Device?: {
     deviceId: string;

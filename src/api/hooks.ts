@@ -445,6 +445,53 @@ export function useIngestStations(): UseQueryResult<SpoolHolder[], ApiError> {
   });
 }
 
+/** Every spool holder (web: /spool-holders). */
+export function useSpoolHolders(): UseQueryResult<SpoolHolder[], ApiError> {
+  return useQuery({
+    queryKey: queryKeys.spoolHolders.list(),
+    queryFn: async () => {
+      const { data } = await apiClient.get<SpoolHolder[]>('/spool-holders');
+      return data;
+    },
+  });
+}
+
+/** One spool holder with its spool, board and calibration (web: /spool-holders/:id). */
+export function useSpoolHolder(
+  spoolHolderId: string | undefined,
+): UseQueryResult<SpoolHolder, ApiError> {
+  return useQuery({
+    queryKey: queryKeys.spoolHolders.detail(spoolHolderId ?? ''),
+    enabled: !!spoolHolderId,
+    queryFn: async () => {
+      const { data } = await apiClient.get<SpoolHolder>(`/spool-holders/${spoolHolderId}`);
+      return data;
+    },
+  });
+}
+
+/** Set a load cell's zero offset and/or raw-per-gram scale. */
+export function useCalibrateSpoolHolder(): UseMutationResult<
+  SpoolHolder,
+  ApiError,
+  { spoolHolderId: string; offset?: number; scale?: number }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ spoolHolderId, offset, scale }) => {
+      const { data } = await apiClient.post<SpoolHolder>(
+        `/spool-holders/${spoolHolderId}/calibrate`,
+        { offset, scale },
+      );
+      return data;
+    },
+    onSuccess: (holder, { spoolHolderId }) => {
+      qc.setQueryData(queryKeys.spoolHolders.detail(spoolHolderId), holder);
+      qc.invalidateQueries({ queryKey: queryKeys.spoolHolders.list() });
+    },
+  });
+}
+
 /**
  * ESP32 heartbeats every 60 s (and reports on every change), so a board that
  * hasn't been heard from in 3 minutes is treated as offline.

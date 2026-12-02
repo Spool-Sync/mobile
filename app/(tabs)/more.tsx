@@ -21,6 +21,12 @@ export default function MoreScreen() {
             onPress={() => router.push('/orders')}
           />
           <List.Item
+            title="Spool Holders"
+            left={(props) => <List.Icon {...props} icon="tray" />}
+            right={(props) => <List.Icon {...props} icon="chevron-right" />}
+            onPress={() => router.push('/spool-holders')}
+          />
+          <List.Item
             title="ESP32 Devices"
             left={(props) => <List.Icon {...props} icon="chip" />}
             right={(props) => <List.Icon {...props} icon="chevron-right" />}

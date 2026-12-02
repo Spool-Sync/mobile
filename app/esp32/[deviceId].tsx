@@ -1,6 +1,6 @@
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import {
   ActivityIndicator,
   Button,
@@ -84,6 +84,7 @@ function formatI2c(addr: number | null): string {
 
 export default function Esp32DeviceDetailScreen() {
   const { deviceId } = useLocalSearchParams<{ deviceId: string }>();
+  const router = useRouter();
   const { colors } = useAppTheme();
 
   const { data: device, isLoading, error, refetch } = useEsp32Device(deviceId);
@@ -239,7 +240,12 @@ export default function Esp32DeviceDetailScreen() {
               </Text>
             ) : (
               holders.map((h) => (
-                <View key={h.spoolHolderId} style={styles.holderRow}>
+                <Pressable
+                  key={h.spoolHolderId}
+                  style={styles.holderRow}
+                  onPress={() => router.push(`/spool-holders/${h.spoolHolderId}`)}
+                  accessibilityRole="button"
+                >
                   <Chip
                     compact
                     style={{ backgroundColor: colors.secondaryContainer }}
@@ -250,7 +256,8 @@ export default function Esp32DeviceDetailScreen() {
                   <Text variant="bodyMedium" style={{ flex: 1 }} numberOfLines={1}>
                     {h.name}
                   </Text>
-                </View>
+                  <Icon source="chevron-right" size={20} color={colors.onSurfaceVariant} />
+                </Pressable>
               ))
             )}
           </Card.Content>

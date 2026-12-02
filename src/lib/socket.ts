@@ -96,6 +96,10 @@ export function connectSocket(host: string, token: string): void {
   PRINTER_EVENTS.forEach((e) =>
     socket!.on(e, () => invalidate([queryKeys.printers(), queryKeys.spools.all()])),
   );
+  // Holder config/assignment changes (live readings arrive via subscribeHolderReadings).
+  ['holder:created', 'holder:updated', 'holder:deleted'].forEach((e) =>
+    socket!.on(e, () => invalidate([queryKeys.spoolHolders.all()])),
+  );
   STORAGE_EVENTS.forEach((e) =>
     socket!.on(e, () => invalidate([queryKeys.storageLocations(), queryKeys.spools.all()])),
   );
@@ -104,7 +108,8 @@ export function connectSocket(host: string, token: string): void {
   );
   ESP32_EVENTS.forEach((e) => socket!.on(e, () => invalidate([queryKeys.esp32Devices.all()])));
   // A board connecting or dropping changes which scales are online.
-  socket.on('esp32Device:presence', () => invalidate([queryKeys.spoolHolders.scales()]));
+  // (covers the scale picker and the holder list/detail screens' Online state).
+  socket.on('esp32Device:presence', () => invalidate([queryKeys.spoolHolders.all()]));
 }
 
 /**
@@ -206,6 +211,30 @@ export function subscribeHolderWeights(
     if (u?.spoolHolderId && typeof u.currentWeight_g === 'number') {
       onUpdate({ spoolHolderId: u.spoolHolderId, currentWeight_g: u.currentWeight_g });
     }
+  };
+  s.on('spool:update', handler);
+  return () => s.off('spool:update', handler);
+}
+
+export interface HolderReading {
+  spoolHolderId: string;
+  currentWeight_g?: number;
+  lastRawAdc?: number;
+  nfcTagId?: string | null;
+}
+
+/**
+ * Subscribe to every live sensor field of one holder: weight, raw ADC (for
+ * calibration) and NFC tag. Each `spool:update` carries only what changed.
+ */
+export function subscribeHolderReadings(
+  spoolHolderId: string,
+  onUpdate: (u: HolderReading) => void,
+): () => void {
+  if (!socket || !spoolHolderId) return () => {};
+  const s = socket;
+  const handler = (u: HolderReading | undefined) => {
+    if (u?.spoolHolderId === spoolHolderId) onUpdate(u);
   };
   s.on('spool:update', handler);
   return () => s.off('spool:update', handler);
