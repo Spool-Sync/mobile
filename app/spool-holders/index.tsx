@@ -8,7 +8,7 @@ import { isScaleOnline, useSpoolHolders } from '@/api/hooks';
 import type { SpoolHolder } from '@/types';
 import { useAppTheme } from '@/theme';
 import { EmptyState, ErrorState, SpoolListSkeleton } from '@/components/spools/StateViews';
-import { assignmentMeta } from '@/components/spoolHolders/assignmentType';
+import { assignmentMeta } from '@/lib/holderAssignment';
 import { usePullRefresh } from '@/lib/usePullRefresh';
 
 /** All spool holders (web: /spool-holders). */

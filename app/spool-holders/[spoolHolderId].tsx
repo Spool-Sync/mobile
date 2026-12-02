@@ -19,7 +19,7 @@ import type { ApiError } from '@/lib/apiClient';
 import { subscribeHolderReadings } from '@/lib/socket';
 import { useAppTheme } from '@/theme';
 import { ErrorState } from '@/components/spools/StateViews';
-import { assignmentMeta } from '@/components/spoolHolders/assignmentType';
+import { assignmentMeta } from '@/lib/holderAssignment';
 
 /** Empty-spool weight when neither the spool nor its filament type sets one (web default). */
 const DEFAULT_SPOOL_CORE_G = 200;
