@@ -8,6 +8,7 @@
 // Mirrors the web Ingest dialog's manual flow. On success we route to the spool
 // detail. Handles loading and error states including 409 / 403.
 
+import { useBleHolderWeight } from '@/lib/bleScale';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -243,6 +244,18 @@ export default function IngestScreen(): React.ReactElement {
     });
     return unsub;
   }, [selectedStationId]);
+
+  // Bluetooth readings from the station's scale (linked from launch) are
+  // fresher than the socket; follow them whenever the rounded weight changes.
+  const bleStation = useBleHolderWeight(selectedStationId ?? undefined);
+  const bleRounded = bleStation ? Math.round(bleStation.weight_g) : null;
+  useEffect(() => {
+    if (bleRounded == null) return;
+    setLiveWeight(bleRounded);
+    const w = String(bleRounded);
+    setInitialWeight(w);
+    setCurrentWeight(w);
+  }, [bleRounded]);
 
   const goToSpool = (spoolId: string) => router.replace(`/spool/${spoolId}`);
 

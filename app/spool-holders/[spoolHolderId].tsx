@@ -20,7 +20,7 @@ import { subscribeHolderReadings } from '@/lib/socket';
 import { useAppTheme } from '@/theme';
 import { ErrorState } from '@/components/spools/StateViews';
 import { assignmentMeta } from '@/lib/holderAssignment';
-import { useBleScale, type BleScaleStatus } from '@/lib/bleScale';
+import { useBleHolderWeight, useBleScaleStatus, type BleScaleStatus } from '@/lib/bleScale';
 import { useAuth } from '@/auth/AuthContext';
 import { useDeleteSpoolHolder } from '@/api/hooks';
 
@@ -52,24 +52,16 @@ export default function SpoolHolderDetailScreen() {
     setLiveNfcTagId(holder.nfcTagId ?? null);
   }, [holder]);
 
-  // Faster path: the scale's own BLE readings (~0.8 s, no server round trip).
-  const ble = useBleScale(
-    holder?.hasLoadCell ? holder.esp32Device?.uniqueDeviceId : undefined,
-    holder?.channel ?? 0,
-  );
-  const [bleWeight, setBleWeight] = useState<number | null>(null);
+  // Faster path: the scale's own BLE readings (~1 s, no server round trip).
+  // The app-wide manager (src/lib/bleScale) keeps the scale linked from launch.
+  const ble = useBleScaleStatus(holder?.esp32Device?.uniqueDeviceId);
+  const bleReading = useBleHolderWeight(holder?.hasLoadCell ? holder.spoolHolderId : undefined);
   useEffect(() => {
-    const r = ble.reading;
-    if (!r || !holder) return;
-    const scale = holder.loadCellScale ?? 1;
-    const w = (r.raw - (holder.loadCellOffset ?? 0)) / (scale || 1);
     // The raw reading is what calibration needs; Bluetooth brings it with no server.
-    setLiveRawAdc(r.raw);
-    // Light smoothing of single reads; jump straight to big changes (spool on/off).
-    setBleWeight((prev) => (prev === null || Math.abs(w - prev) > 20 ? w : prev * 0.5 + w * 0.5));
-  }, [ble.reading, holder]);
-  const bleLive = ble.status === 'connected' && ble.reading !== null && bleWeight !== null;
-  const shownWeight = bleLive ? bleWeight : liveWeight;
+    if (bleReading) setLiveRawAdc(bleReading.raw);
+  }, [bleReading]);
+  const bleLive = ble.connected && bleReading !== null;
+  const shownWeight = bleLive ? bleReading.weight_g : liveWeight;
 
   useEffect(
     () =>
@@ -103,7 +95,7 @@ export default function SpoolHolderDetailScreen() {
   const coreWeight = spool?.coreWeight_g ?? ft?.spoolWeight_g ?? DEFAULT_SPOOL_CORE_G;
   const assignment = assignmentMeta(holder.assignmentType, colors);
   const online = standalone
-    ? ble.status === 'connected'
+    ? ble.connected
     : holder.esp32Device
       ? isScaleOnline({ ...holder, hasLoadCell: true })
       : null;
@@ -456,7 +448,7 @@ function BleBadge({
     );
   const label = live
     ? 'Live via Bluetooth'
-    : status === 'scanning' || status === 'connecting'
+    : status === 'scanning'
       ? 'Looking for the scale over Bluetooth…'
       : status === 'off'
         ? 'Bluetooth is off · via server'

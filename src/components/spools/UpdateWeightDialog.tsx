@@ -20,6 +20,7 @@ import {
 
 import { useOnlineScales } from '@/api/hooks';
 import { subscribeHolderWeights } from '@/lib/socket';
+import { useBleHolderWeights } from '@/lib/bleScale';
 import { useAppTheme } from '@/theme';
 import type { Spool, SpoolHolder } from '@/types';
 import { formatGrams } from './spoolHelpers';
@@ -99,8 +100,12 @@ export function UpdateWeightDialog({
     );
   }, [visible]);
 
+  // Bluetooth first (fresher, linked from launch), then the socket, then the last report.
+  const bleWeights = useBleHolderWeights();
   const readingFor = (h: SpoolHolder): number | null =>
-    live[h.spoolHolderId] ?? (typeof h.currentWeight_g === 'number' ? h.currentWeight_g : null);
+    bleWeights[h.spoolHolderId]?.weight_g ??
+    live[h.spoolHolderId] ??
+    (typeof h.currentWeight_g === 'number' ? h.currentWeight_g : null);
 
   const selected = online.find((h) => h.spoolHolderId === holderId);
   const scaleWeight = selected ? readingFor(selected) : null;

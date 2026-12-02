@@ -33,7 +33,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useEsp32Devices, useLinkNfc, useSpoolByNfc, useSpoolHolders, useUpdateWeight } from '@/api/hooks';
 import { useAuth } from '@/auth/AuthContext';
-import { useBleScale } from '@/lib/bleScale';
+import { useBleHolderWeight, useBleScaleStatus } from '@/lib/bleScale';
 import type { ApiError } from '@/lib/apiClient';
 import {
   cancelScan,
@@ -120,15 +120,11 @@ export default function WeighScreen(): React.ReactElement {
   );
   const [bleHolderId, setBleHolderId] = useState<string | undefined>(undefined);
   const bleHolder = bleHolders.find((h) => h.spoolHolderId === bleHolderId) ?? bleHolders[0];
-  const ble = useBleScale(
-    scaleSource === 'ble' ? bleHolder?.esp32Device?.uniqueDeviceId : undefined,
-    bleHolder?.channel ?? 0,
-  );
+  // The app-wide BLE manager keeps every known scale linked (src/lib/bleScale).
+  const ble = useBleScaleStatus(bleHolder?.esp32Device?.uniqueDeviceId);
+  const bleLive = useBleHolderWeight(bleHolder?.spoolHolderId);
   const bleCalibrated = !!bleHolder?.loadCellScale;
-  const bleGross =
-    ble.status === 'connected' && ble.reading && bleHolder && bleCalibrated
-      ? (ble.reading.raw - (bleHolder.loadCellOffset ?? 0)) / bleHolder.loadCellScale!
-      : null;
+  const bleGross = bleLive && bleCalibrated ? bleLive.weight_g : null;
   // Standalone mode weighs over Bluetooth when a scale has been added.
   useEffect(() => {
     if (standalone && bleHolders.length > 0) {
@@ -528,11 +524,11 @@ export default function WeighScreen(): React.ReactElement {
                       >
                         {!bleCalibrated
                           ? `${bleHolder?.name ?? 'This scale'} is not calibrated: set it up in its spool holder page.`
-                          : ble.status === 'connected'
+                          : ble.connected
                             ? bleGross != null
                               ? `${bleHolder?.name}: ${Math.round(bleGross)} g live`
                               : 'Connected, waiting for a reading…'
-                            : ble.status === 'scanning' || ble.status === 'connecting'
+                            : ble.status === 'scanning'
                               ? 'Looking for the scale…'
                               : ble.status === 'off'
                                 ? 'Bluetooth is off.'

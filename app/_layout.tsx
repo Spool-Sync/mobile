@@ -15,6 +15,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { View } from 'react-native';
 
 import { AuthProvider, useAuth } from '@/auth/AuthContext';
+import { BleScalesBridge } from '@/components/BleScalesBridge';
 import { queryClient } from '@/lib/queryClient';
 import { getTheme } from '@/theme';
 import { ThemeModeProvider, useThemeMode } from '@/theme-mode';
@@ -55,7 +56,14 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  // Link the user's BLE scales from launch, once holders can be listed.
+  const signedIn = mode === 'standalone' || (!!host && !!token);
+  return (
+    <>
+      {signedIn && <BleScalesBridge />}
+      {children}
+    </>
+  );
 }
 
 export default function RootLayout() {

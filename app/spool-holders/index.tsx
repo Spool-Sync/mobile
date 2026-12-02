@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isScaleOnline, useCreateSpoolHolder, useSpoolHolders } from '@/api/hooks';
 import { useAuth } from '@/auth/AuthContext';
-import { useNearbyScales, type NearbyScale } from '@/lib/bleScale';
+import { useBleHolderWeight, useNearbyScales, type NearbyScale } from '@/lib/bleScale';
 import type { SpoolHolder } from '@/types';
 import { useAppTheme } from '@/theme';
 import { EmptyState, ErrorState, SpoolListSkeleton } from '@/components/spools/StateViews';
@@ -151,6 +151,9 @@ function AddScaleSheet({
 }
 
 function HolderCard({ holder, onPress }: { holder: SpoolHolder; onPress: () => void }) {
+  // Live over Bluetooth when the app has this scale linked, else the server value.
+  const ble = useBleHolderWeight(holder.hasLoadCell ? holder.spoolHolderId : undefined);
+  const weight = ble?.weight_g ?? holder.currentWeight_g;
   const { colors } = useAppTheme();
   const meta = assignmentMeta(holder.assignmentType, colors);
   // Standalone scales are reached over Bluetooth only: no online state to show.
@@ -173,8 +176,11 @@ function HolderCard({ holder, onPress }: { holder: SpoolHolder; onPress: () => v
               .join(' · ')}
           </Text>
         </View>
-        {holder.hasLoadCell && typeof holder.currentWeight_g === 'number' && (
-          <Text variant="titleSmall">{Math.round(holder.currentWeight_g)} g</Text>
+        {holder.hasLoadCell && typeof weight === 'number' && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            {ble && <Icon source="bluetooth-connect" size={14} color={colors.primary} />}
+            <Text variant="titleSmall">{Math.round(weight)} g</Text>
+          </View>
         )}
         {online !== null && (
           <Chip
