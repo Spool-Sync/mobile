@@ -2,7 +2,7 @@
 // (read-only — see note below), an About/NFC info section, and sign out.
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 import {
   ActivityIndicator,
@@ -21,10 +21,38 @@ import { useMe } from '@/api/hooks';
 import { useAuth } from '@/auth/AuthContext';
 import { authErrorMessage } from '@/components/auth/errorMessage';
 import { useThemeMode } from '@/theme-mode';
+import { getLocalDb } from '@/local/expoDb';
+import { localInventorySize } from '@/local/push';
 import type { ThemeMode } from '@/lib/config';
 
 export default function SettingsScreen() {
-  const { user: authUser, host, token, signOut } = useAuth();
+  const { user: authUser, host, token, signOut, mode: appMode, enterStandalone, leaveStandalone } = useAuth();
+  const standalone = appMode === 'standalone';
+  // Spools kept on this phone from standalone mode, offered to the server.
+  const [phoneSpools, setPhoneSpools] = useState(0);
+  useEffect(() => {
+    if (standalone) return;
+    getLocalDb()
+      .then(localInventorySize)
+      .then((s) => setPhoneSpools(s.spools + s.storageLocations + s.customFilamentTypes))
+      .catch(() => setPhoneSpools(0));
+  }, [standalone]);
+
+  const onUseStandalone = () =>
+    Alert.alert(
+      'Use without a server?',
+      'The app switches to the inventory kept on this phone. You stay signed in to the server and can switch back from Settings.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Switch', onPress: () => void enterStandalone() },
+      ],
+    );
+
+  const onConnectServer = async () => {
+    await leaveStandalone();
+    // The route guard takes it from here: onboarding without a host, else login.
+    router.replace(host ? '/(auth)/login' : '/(auth)/onboarding');
+  };
   const router = useRouter();
   const { mode, setMode } = useThemeMode();
 
@@ -78,7 +106,7 @@ export default function SettingsScreen() {
                 description={user.email || '—'}
                 left={(props) => <List.Icon {...props} icon="account-circle" />}
                 right={
-                  user.isSuperAdmin
+                  user.isSuperAdmin && !standalone
                     ? (props) => (
                         <View {...props} style={{ justifyContent: 'center' }}>
                           <Badge style={{ alignSelf: 'center' }}>Super admin</Badge>
@@ -99,21 +127,60 @@ export default function SettingsScreen() {
 
         <Divider />
 
-        {/* ---- Server ---- */}
-        <List.Section>
-          <List.Subheader>Server</List.Subheader>
-          <List.Item
-            title="Host"
-            description={host || 'Not configured'}
-            left={(props) => <List.Icon {...props} icon="server-network" />}
-          />
-          <List.Item
-            title="Change host"
-            description="Connect to a different SpoolSync server"
-            left={(props) => <List.Icon {...props} icon="swap-horizontal" />}
-            onPress={() => router.replace('/(auth)/onboarding')}
-          />
-        </List.Section>
+        {/* ---- Server / standalone ---- */}
+        {standalone ? (
+          <List.Section>
+            <List.Subheader>Standalone mode</List.Subheader>
+            <List.Item
+              title="Inventory on this phone"
+              description="No server is used. Printers, other users and the web app need one."
+              descriptionNumberOfLines={3}
+              left={(props) => <List.Icon {...props} icon="cellphone" />}
+            />
+            <List.Item
+              title="Filament catalogue"
+              description="Import or refresh the OpenPrintTag database"
+              left={(props) => <List.Icon {...props} icon="book-open-variant" />}
+              onPress={() => router.push('/catalogue')}
+            />
+            <List.Item
+              title="Connect to a server"
+              description="Sign in to a SpoolSync server. This phone's inventory is kept, and you can move it to the server from Settings."
+              descriptionNumberOfLines={4}
+              left={(props) => <List.Icon {...props} icon="server-network" />}
+              onPress={onConnectServer}
+            />
+          </List.Section>
+        ) : (
+          <List.Section>
+            <List.Subheader>Server</List.Subheader>
+            <List.Item
+              title="Host"
+              description={host || 'Not configured'}
+              left={(props) => <List.Icon {...props} icon="server-network" />}
+            />
+            <List.Item
+              title="Change host"
+              description="Connect to a different SpoolSync server"
+              left={(props) => <List.Icon {...props} icon="swap-horizontal" />}
+              onPress={() => router.replace('/(auth)/onboarding')}
+            />
+            {phoneSpools > 0 ? (
+              <List.Item
+                title="Move phone inventory to this server"
+                description="Spools and storage kept on this phone in standalone mode"
+                left={(props) => <List.Icon {...props} icon="cloud-upload" />}
+                onPress={() => router.push('/move-to-server')}
+              />
+            ) : null}
+            <List.Item
+              title="Use without a server"
+              description="Switch to an inventory kept on this phone"
+              left={(props) => <List.Icon {...props} icon="cellphone" />}
+              onPress={onUseStandalone}
+            />
+          </List.Section>
+        )}
 
         <Divider />
 
@@ -159,6 +226,7 @@ export default function SettingsScreen() {
         <Divider />
 
         {/* ---- Sign out ---- */}
+        {standalone ? null : (
         <View style={{ padding: 16 }}>
           <Button
             mode="contained-tonal"
@@ -170,6 +238,7 @@ export default function SettingsScreen() {
             Sign out
           </Button>
         </View>
+        )}
 
         <Text variant="bodySmall" style={{ textAlign: 'center', opacity: 0.5, paddingBottom: 16 }}>
           Self-hosted filament inventory.

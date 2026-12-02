@@ -1,5 +1,7 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
+import { localAdapter } from '@/local/adapter';
+import { isStandalone } from '@/local/mode';
 import { getApiBaseUrl } from '@/lib/config';
 import { deleteToken, getToken } from '@/lib/secureStore';
 
@@ -33,6 +35,12 @@ export const apiClient: AxiosInstance = axios.create({
 
 // --- Request interceptor: inject baseURL (from stored host) + bearer token ---
 apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  // Standalone: answered from the inventory on this phone, never the network.
+  if (isStandalone()) {
+    config.adapter = localAdapter;
+    return config;
+  }
+
   const baseUrl = await getApiBaseUrl();
   if (baseUrl) {
     config.baseURL = baseUrl;

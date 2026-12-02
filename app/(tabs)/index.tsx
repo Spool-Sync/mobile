@@ -5,6 +5,7 @@ import { ActivityIndicator, Button, Card, Icon, Text } from 'react-native-paper'
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { usePrinters, useSpools } from '@/api/hooks';
+import { useAuth } from '@/auth/AuthContext';
 import { PrinterCard } from '@/components/printers/PrinterCard';
 import { useAppTheme } from '@/theme';
 
@@ -16,11 +17,13 @@ export default function HomeScreen() {
   const active = useSpools({ includeSpent: false, page: 1, pageSize: 1 });
   const lowStock = useSpools({ orderStatus: 'REORDER_NEEDED', page: 1, pageSize: 1 });
   const printers = usePrinters();
+  // Standalone mode has no printers: the overview shows the inventory only.
+  const standalone = useAuth().mode === 'standalone';
 
   const printerList = printers.data ?? [];
   const printingNow = printerList.filter((p) => p.status?.toUpperCase() === 'PRINTING').length;
 
-  const stats = [
+  const allStats = [
     {
       label: 'Active Spools',
       value: active.data?.total,
@@ -52,6 +55,8 @@ export default function HomeScreen() {
     },
   ];
 
+  const stats = standalone ? allStats.filter((s) => !s.icon.startsWith('printer')) : allStats;
+
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['left', 'right']}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -81,6 +86,18 @@ export default function HomeScreen() {
           ))}
         </View>
 
+        {standalone ? (
+          <Card mode="outlined" style={{ marginTop: 12 }} onPress={() => router.push('/settings')}>
+            <Card.Title
+              title="Standalone mode"
+              subtitle="Your inventory is kept on this phone"
+              left={(props) => <Icon {...props} source="cellphone" />}
+            />
+          </Card>
+        ) : null}
+
+        {standalone ? null : (
+        <>
         <View style={styles.sectionHeader}>
           <Text variant="titleMedium">Printers</Text>
           <Button compact onPress={() => router.navigate('/(tabs)/printers')}>
@@ -104,6 +121,8 @@ export default function HomeScreen() {
                 onPress={() => router.push(`/printer/${p.printerId}`)}
               />
             ))
+        )}
+        </>
         )}
       </ScrollView>
     </SafeAreaView>

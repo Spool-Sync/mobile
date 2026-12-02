@@ -287,3 +287,115 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
 
   return { status, reading, error };
 }
+
+export interface NearbyScale {
+  /** The board's uniqueDeviceId (its INFO deviceId). */
+  deviceId: string;
+  fw: string | null;
+  /** Load-cell channels the board reads. */
+  channels: number;
+}
+
+const NEARBY_SCAN_MS = 12_000;
+
+/**
+ * Scales advertising nearby, while `active`. Each one is connected to once to
+ * read its INFO (board id, channel count), then let go, so it is free for the
+ * reading link afterwards. Used to add a scale with no server (standalone).
+ */
+export function useNearbyScales(active: boolean) {
+  const [scales, setScales] = useState<NearbyScale[]>([]);
+  const [status, setStatus] = useState<'idle' | 'scanning' | 'done' | 'unavailable' | 'off' | 'denied'>('idle');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    const ble = getManager();
+    if (!ble) {
+      setStatus('unavailable');
+      return;
+    }
+    let cancelled = false;
+    const seen = new Set<string>();
+    const queue: Device[] = [];
+    let busy = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setScales([]);
+    setError(null);
+
+    const probeNext = async () => {
+      if (busy || cancelled) return;
+      const d = queue.shift();
+      if (!d) return;
+      busy = true;
+      try {
+        const c = await d.connect({ timeout: 8_000 });
+        await c.discoverAllServicesAndCharacteristics();
+        const info = await c.readCharacteristicForService(BLE_SCALE_SERVICE, BLE_SCALE_INFO);
+        const parsed = JSON.parse(info.value ? decodeText(info.value) : '{}') as {
+          deviceId?: string;
+          fw?: string;
+          channels?: number;
+        };
+        if (parsed.deviceId && !cancelled) {
+          const found: NearbyScale = {
+            deviceId: parsed.deviceId,
+            fw: parsed.fw ?? null,
+            channels: Number.isInteger(parsed.channels) && parsed.channels! > 0 ? parsed.channels! : 1,
+          };
+          setScales((prev) => (prev.some((p) => p.deviceId === found.deviceId) ? prev : [...prev, found]));
+        }
+      } catch (e) {
+        if (!cancelled) setError(`${d.localName ?? d.name ?? d.id}: ${(e as Error)?.message ?? String(e)}`);
+      } finally {
+        await d.cancelConnection().catch(() => undefined);
+        busy = false;
+        void probeNext();
+      }
+    };
+
+    const start = async () => {
+      if (!(await ensurePermissions())) {
+        setStatus('denied');
+        return;
+      }
+      setStatus('scanning');
+      void ble
+        .startDeviceScan([BLE_SCALE_SERVICE], { allowDuplicates: false }, (err, d) => {
+          if (cancelled) return;
+          if (err) {
+            setError(err.message);
+            return;
+          }
+          if (!d || seen.has(d.id)) return;
+          seen.add(d.id);
+          queue.push(d);
+          void probeNext();
+        })
+        .catch((e) => setError(String(e)));
+      timer = setTimeout(() => {
+        ble.stopDeviceScan();
+        if (!cancelled) setStatus('done');
+      }, NEARBY_SCAN_MS);
+    };
+
+    const stateSub = ble.onStateChange((state) => {
+      if (cancelled) return;
+      if (state === 'PoweredOn') {
+        stateSub.remove();
+        void start();
+      } else if (state === 'PoweredOff') setStatus('off');
+      else if (state === 'Unauthorized') setStatus('denied');
+      else if (state === 'Unsupported') setStatus('unavailable');
+    }, true);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      stateSub.remove();
+      ble.stopDeviceScan();
+    };
+  }, [active]);
+
+  return { scales, status, error };
+}

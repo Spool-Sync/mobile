@@ -492,6 +492,32 @@ export function useCalibrateSpoolHolder(): UseMutationResult<
   });
 }
 
+/** Add a spool holder (standalone: a Bluetooth scale channel found nearby). */
+export function useCreateSpoolHolder(): UseMutationResult<SpoolHolder, ApiError, Partial<SpoolHolder>> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) => {
+      const { data } = await apiClient.post<SpoolHolder>('/spool-holders', body);
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.spoolHolders.all() });
+    },
+  });
+}
+
+export function useDeleteSpoolHolder(): UseMutationResult<void, ApiError, string> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (spoolHolderId) => {
+      await apiClient.delete(`/spool-holders/${spoolHolderId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.spoolHolders.all() });
+    },
+  });
+}
+
 /**
  * ESP32 heartbeats every 60 s (and reports on every change), so a board that
  * hasn't been heard from in 3 minutes is treated as offline.

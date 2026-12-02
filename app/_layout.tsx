@@ -24,7 +24,7 @@ import { ThemeModeProvider, useThemeMode } from '@/theme-mode';
  * app (authenticated) based on auth state. Runs after bootstrap completes.
  */
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const { host, token, isLoading } = useAuth();
+  const { host, token, isLoading, mode } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
@@ -33,7 +33,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
     const inAuthGroup = segments[0] === '(auth)';
 
-    if (!host) {
+    if (mode === 'standalone') {
+      // No server, no sign-in: straight into the app.
+      if (inAuthGroup) router.replace('/(tabs)');
+    } else if (!host) {
       // No host configured → onboarding.
       router.replace('/(auth)/onboarding');
     } else if (!token) {
@@ -42,7 +45,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       // Authenticated but stuck on an auth screen → into the app (Home).
       router.replace('/(tabs)');
     }
-  }, [host, token, isLoading, segments, router]);
+  }, [host, token, isLoading, mode, segments, router]);
 
   if (isLoading) {
     return (
@@ -136,6 +139,8 @@ function ThemedRoot() {
                   />
                   <Stack.Screen name="weigh" options={{ title: 'Weigh' }} />
                   <Stack.Screen name="opt-inspect" options={{ title: 'Read OpenPrintTag' }} />
+                  <Stack.Screen name="catalogue" options={{ title: 'Filament catalogue' }} />
+                  <Stack.Screen name="move-to-server" options={{ title: 'Move to server' }} />
                   <Stack.Screen name="files" options={{ title: 'Files' }} />
                   <Stack.Screen name="users" options={{ title: 'Users' }} />
                   <Stack.Screen name="roles" options={{ title: 'Roles' }} />

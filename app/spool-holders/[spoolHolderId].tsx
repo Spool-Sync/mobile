@@ -21,6 +21,8 @@ import { useAppTheme } from '@/theme';
 import { ErrorState } from '@/components/spools/StateViews';
 import { assignmentMeta } from '@/lib/holderAssignment';
 import { useBleScale, type BleScaleStatus } from '@/lib/bleScale';
+import { useAuth } from '@/auth/AuthContext';
+import { useDeleteSpoolHolder } from '@/api/hooks';
 
 /** Empty-spool weight when neither the spool nor its filament type sets one (web default). */
 const DEFAULT_SPOOL_CORE_G = 200;
@@ -32,6 +34,9 @@ export default function SpoolHolderDetailScreen() {
   const { colors } = useAppTheme();
   const { data: holder, isLoading, error, refetch } = useSpoolHolder(spoolHolderId);
   const calibrate = useCalibrateSpoolHolder();
+  const removeHolder = useDeleteSpoolHolder();
+  // Standalone: the scale is only ever reached over Bluetooth, no server sees it.
+  const standalone = useAuth().mode === 'standalone';
 
   // Live sensor values: seeded from the fetch, then pushed by every scale report.
   const [liveWeight, setLiveWeight] = useState<number | null>(null);
@@ -58,6 +63,8 @@ export default function SpoolHolderDetailScreen() {
     if (!r || !holder) return;
     const scale = holder.loadCellScale ?? 1;
     const w = (r.raw - (holder.loadCellOffset ?? 0)) / (scale || 1);
+    // The raw reading is what calibration needs; Bluetooth brings it with no server.
+    setLiveRawAdc(r.raw);
     // Light smoothing of single reads; jump straight to big changes (spool on/off).
     setBleWeight((prev) => (prev === null || Math.abs(w - prev) > 20 ? w : prev * 0.5 + w * 0.5));
   }, [ble.reading, holder]);
@@ -95,7 +102,11 @@ export default function SpoolHolderDetailScreen() {
   const ft = spool?.filamentType;
   const coreWeight = spool?.coreWeight_g ?? ft?.spoolWeight_g ?? DEFAULT_SPOOL_CORE_G;
   const assignment = assignmentMeta(holder.assignmentType, colors);
-  const online = holder.esp32Device ? isScaleOnline({ ...holder, hasLoadCell: true }) : null;
+  const online = standalone
+    ? ble.status === 'connected'
+    : holder.esp32Device
+      ? isScaleOnline({ ...holder, hasLoadCell: true })
+      : null;
   const offset = holder.loadCellOffset ?? null;
 
   const onCalibrateError = (e: ApiError) =>
@@ -345,7 +356,7 @@ export default function SpoolHolderDetailScreen() {
         {holder.esp32Device && (
           <Card
             mode="elevated"
-            onPress={() => router.push(`/esp32/${holder.esp32Device!.deviceId}`)}
+            onPress={standalone ? undefined : () => router.push(`/esp32/${holder.esp32Device!.deviceId}`)}
           >
             <Card.Title
               title="ESP32 Device"
@@ -357,7 +368,10 @@ export default function SpoolHolderDetailScreen() {
               {holder.esp32Device.ipAddress && (
                 <FieldRow label="IP address" value={holder.esp32Device.ipAddress} mono />
               )}
-              <FieldRow label="Status" value={online ? 'Online' : 'Offline'} />
+              <FieldRow
+                label="Status"
+                value={standalone ? (online ? 'Connected over Bluetooth' : 'Not connected') : online ? 'Online' : 'Offline'}
+              />
               {holder.esp32Device.lastSeen && (
                 <FieldRow
                   label="Last seen"
@@ -368,6 +382,19 @@ export default function SpoolHolderDetailScreen() {
             </Card.Content>
           </Card>
         )}
+
+        {standalone ? (
+          <Button
+            mode="outlined"
+            icon="delete-outline"
+            loading={removeHolder.isPending}
+            onPress={() =>
+              removeHolder.mutate(holder.spoolHolderId, { onSuccess: () => router.back() })
+            }
+          >
+            Remove this scale channel
+          </Button>
+        ) : null}
       </ScrollView>
 
       <Snackbar

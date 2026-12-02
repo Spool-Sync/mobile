@@ -6,9 +6,10 @@
 //   Step 2 (Weight): pick a weight source (ESP32 device / Bluetooth scale /
 //     Manual) and enter / override the gross weight, then "Update Weight".
 //
-// Live scale feeds (ESP32 WebSocket / Web Bluetooth) are web-only; on mobile we
-// expose the source selectors but the reliable path is the manual gross-weight
-// entry, which doubles as the override field for the live sources on web.
+// The Bluetooth source reads a SpoolSync scale live over BLE (as the web's Web
+// Bluetooth source does), with the holder's calibration; it works with no
+// server, so it is the scale source of standalone mode. The ESP32 (server)
+// feed is web-only. The manual gross weight overrides either live source.
 
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +31,9 @@ import {
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useEsp32Devices, useLinkNfc, useSpoolByNfc, useUpdateWeight } from '@/api/hooks';
+import { useEsp32Devices, useLinkNfc, useSpoolByNfc, useSpoolHolders, useUpdateWeight } from '@/api/hooks';
+import { useAuth } from '@/auth/AuthContext';
+import { useBleScale } from '@/lib/bleScale';
 import type { ApiError } from '@/lib/apiClient';
 import {
   cancelScan,
@@ -107,6 +110,32 @@ export default function WeighScreen(): React.ReactElement {
   const esp32 = useEsp32Devices();
   const linkNfc = useLinkNfc();
   const updateWeight = useUpdateWeight();
+  const standalone = useAuth().mode === 'standalone';
+
+  // ── Bluetooth scale ───────────────────────────────────────────────────
+  const holders = useSpoolHolders();
+  const bleHolders = useMemo(
+    () => (holders.data ?? []).filter((h) => h.hasLoadCell && h.esp32Device?.uniqueDeviceId),
+    [holders.data],
+  );
+  const [bleHolderId, setBleHolderId] = useState<string | undefined>(undefined);
+  const bleHolder = bleHolders.find((h) => h.spoolHolderId === bleHolderId) ?? bleHolders[0];
+  const ble = useBleScale(
+    scaleSource === 'ble' ? bleHolder?.esp32Device?.uniqueDeviceId : undefined,
+    bleHolder?.channel ?? 0,
+  );
+  const bleCalibrated = !!bleHolder?.loadCellScale;
+  const bleGross =
+    ble.status === 'connected' && ble.reading && bleHolder && bleCalibrated
+      ? (ble.reading.raw - (bleHolder.loadCellOffset ?? 0)) / bleHolder.loadCellScale!
+      : null;
+  // Standalone mode weighs over Bluetooth when a scale has been added.
+  useEffect(() => {
+    if (standalone && bleHolders.length > 0) {
+      setScaleSource((cur) => (cur === 'manual' && manualWeight === '' ? 'ble' : cur));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [standalone, bleHolders.length]);
 
   // Detect NFC capability once.
   useEffect(() => {
@@ -229,9 +258,9 @@ export default function WeighScreen(): React.ReactElement {
       const n = Number(manual);
       return Number.isFinite(n) ? n : null;
     }
-    // No live readings available on mobile.
+    if (scaleSource === 'ble' && bleGross != null) return Math.round(bleGross);
     return null;
-  }, [manualWeight]);
+  }, [manualWeight, scaleSource, bleGross]);
 
   const handleUpdate = useCallback(async () => {
     if (!spool || effectiveWeight == null) return;
@@ -268,7 +297,9 @@ export default function WeighScreen(): React.ReactElement {
   const manualHint =
     scaleSource === 'manual'
       ? 'Total weight including spool.'
-      : 'Live readings are unavailable on mobile — enter the gross weight here.';
+      : scaleSource === 'ble'
+        ? 'Leave empty to use the scale reading, or type a weight to override it.'
+        : 'Live ESP32 readings need the web app — enter the gross weight here.';
 
   return (
     <SafeAreaView style={styles.safe} edges={['left', 'right', 'bottom']}>
@@ -429,7 +460,8 @@ export default function WeighScreen(): React.ReactElement {
                   value={scaleSource}
                   onValueChange={(v) => setScaleSource(v as ScaleSource)}
                   buttons={[
-                    { value: 'esp32', label: 'ESP32', icon: 'chip' },
+                    // No server, no ESP32 feed: standalone weighs over Bluetooth.
+                    ...(standalone ? [] : [{ value: 'esp32', label: 'ESP32', icon: 'chip' }]),
                     { value: 'ble', label: 'Bluetooth', icon: 'bluetooth' },
                     { value: 'manual', label: 'Manual', icon: 'pencil' },
                   ]}
@@ -468,12 +500,50 @@ export default function WeighScreen(): React.ReactElement {
                 ) : null}
 
                 {scaleSource === 'ble' ? (
-                  <Text
-                    variant="bodySmall"
-                    style={{ color: theme.colors.onSurfaceVariant, marginBottom: 8 }}
-                  >
-                    Bluetooth scales connect through the web app. Enter the gross weight below.
-                  </Text>
+                  bleHolders.length === 0 ? (
+                    <Text
+                      variant="bodySmall"
+                      style={{ color: theme.colors.onSurfaceVariant, marginBottom: 8 }}
+                    >
+                      {standalone
+                        ? 'No scale added yet. Add one under More → Spool Holders, or enter the weight below.'
+                        : 'No spool holder with a Bluetooth scale. Enter the gross weight below.'}
+                    </Text>
+                  ) : (
+                    <View style={styles.sourceBlock}>
+                      {bleHolders.length > 1 ? (
+                        <SegmentedButtons
+                          value={bleHolder?.spoolHolderId ?? ''}
+                          onValueChange={setBleHolderId}
+                          density="small"
+                          buttons={bleHolders.map((h) => ({
+                            value: h.spoolHolderId,
+                            label: h.name || 'Scale',
+                          }))}
+                        />
+                      ) : null}
+                      <Text
+                        variant="bodySmall"
+                        style={[styles.waiting, { color: theme.colors.onSurfaceVariant }]}
+                      >
+                        {!bleCalibrated
+                          ? `${bleHolder?.name ?? 'This scale'} is not calibrated: set it up in its spool holder page.`
+                          : ble.status === 'connected'
+                            ? bleGross != null
+                              ? `${bleHolder?.name}: ${Math.round(bleGross)} g live`
+                              : 'Connected, waiting for a reading…'
+                            : ble.status === 'scanning' || ble.status === 'connecting'
+                              ? 'Looking for the scale…'
+                              : ble.status === 'off'
+                                ? 'Bluetooth is off.'
+                                : ble.status === 'denied'
+                                  ? 'Bluetooth permission was refused.'
+                                  : ble.status === 'unavailable'
+                                    ? 'Bluetooth is not available in this build.'
+                                    : 'Scale not found nearby; still looking.'}
+                      </Text>
+                    </View>
+                  )
                 ) : null}
 
                 <TextInput

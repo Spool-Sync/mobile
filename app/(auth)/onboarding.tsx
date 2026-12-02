@@ -11,7 +11,7 @@ import { authErrorMessage } from '@/components/auth/errorMessage';
 import { validateHost } from '@/components/auth/validateHost';
 
 export default function OnboardingScreen() {
-  const { setHost, host } = useAuth();
+  const { setHost, host, enterStandalone } = useAuth();
   const router = useRouter();
 
   // Pre-fill with the previously saved host (e.g. when arriving here via
@@ -19,6 +19,16 @@ export default function OnboardingScreen() {
   const [value, setValue] = useState(host);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const onStandalone = async () => {
+    setSubmitting(true);
+    try {
+      await enterStandalone();
+      router.replace('/(tabs)');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const onSubmit = async () => {
     const { value: normalized, error: validationError } = validateHost(value);
@@ -89,6 +99,18 @@ export default function OnboardingScreen() {
           >
             Continue
           </Button>
+
+          <View style={{ marginTop: 24, gap: 8 }}>
+            <Text variant="titleMedium">No server?</Text>
+            <Text variant="bodyMedium">
+              Keep your spools on this phone instead. You can scan and write tags, weigh with a
+              Bluetooth scale and organise storage. Printers, other users and the web app need a
+              server; you can move the inventory to one later.
+            </Text>
+            <Button mode="outlined" icon="cellphone" disabled={submitting} onPress={onStandalone}>
+              Use without a server
+            </Button>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

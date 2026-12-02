@@ -92,3 +92,39 @@ A 401 from any request clears the token (via `apiClient` interceptor →
 `setUnauthorizedHandler`) and the gate sends the user back to login.
 ```
 ```
+
+## Standalone mode (no server)
+
+The app can keep the inventory on the phone instead of a server, as the Prusa
+Connect plugin's standalone mode does. Onboarding offers **Use without a
+server**; Settings switches either way. `src/local/mode.ts` holds the mode.
+
+- **Same routes, local answers.** In standalone mode `apiClient` hands each
+  request to `src/local/adapter.ts`, which answers it from SQLite
+  (`expo-sqlite`) through `src/local/router.ts`. The handlers in
+  `src/local/services.ts` mirror the server's services (spools, filament
+  types, storage, zones, spool holders, preferences) and answer the same JSON,
+  so hooks and screens do not branch. **When a server rule changes, change it
+  here too.** Server-only list routes (printers, orders, files, ESP32) answer
+  `[]`; anything else answers 404.
+- **Schema** in `src/local/store.ts` (`MIGRATIONS`, append-only), columns named
+  as the Prisma fields. Requests run one at a time (`src/local/lock.ts`).
+- **Catalogue.** `src/local/catalogue.ts` downloads the OpenPrintTag database
+  ZIP from GitHub and reads it on the phone: a port of the server's
+  `openPrintTagCatalogue.js`. It runs once on entering standalone mode and from
+  **More → Filament catalogue** (`POST /filament-types/sync-openprinttag`,
+  which on a server starts the server's import instead).
+- **OPT uuids.** `src/local/optUuid.ts` ports `openPrintTagUuid.js`; a tag
+  linked on the phone gets the instance_uuid the server would give it.
+- **Bluetooth scales** are spool holders with a `bleDeviceId` (the board's
+  uniqueDeviceId), added from **Spool Holders → Add scale**; their
+  `esp32Device` field is synthesized so `useBleScale` finds them.
+- **Move to server** (`app/move-to-server.tsx`, `src/local/push.ts`) posts the
+  inventory to the server's `POST /inventory/import`, which matches what it
+  already holds (spool by id/NFC tag/instance uuid, type by OPT uuid or
+  brand+name+material+colour, location by name) and keeps the more recently
+  changed side; readings merge without duplicates.
+
+Tests: `npm test` runs `test/*.test.ts` against `node:sqlite`.
+`test/catalogue-parity.ts` and `test/push-e2e.ts` are manual checks against
+the backend checkout (see their headers).

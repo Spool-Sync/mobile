@@ -2,10 +2,13 @@ import { Tabs } from 'expo-router';
 import React from 'react';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 
+import { useAuth } from '@/auth/AuthContext';
 import { useAppTheme } from '@/theme';
 
 export default function TabsLayout() {
   const { colors } = useAppTheme();
+  // Standalone mode has no printers: their tab is hidden.
+  const standalone = useAuth().mode === 'standalone';
   return (
     <Tabs
       screenOptions={{
@@ -36,6 +39,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="printers"
         options={{
+          href: standalone ? null : undefined,
           title: 'Printers',
           tabBarIcon: ({ color, size }) => <Icon name="printer-3d" color={color} size={size} />,
         }}
