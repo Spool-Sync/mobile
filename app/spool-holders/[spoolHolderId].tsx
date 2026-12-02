@@ -178,7 +178,7 @@ export default function SpoolHolderDetailScreen() {
                     {' '}g
                   </Text>
                 </Text>
-                <BleBadge status={ble.status} live={bleLive} />
+                <BleBadge status={ble.status} live={bleLive} error={ble.error} />
                 {shownWeight !== null && spool && (
                   <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
                     ≈ {Math.round(Math.max(0, shownWeight - coreWeight))}g filament · {coreWeight}g
@@ -411,9 +411,22 @@ const styles = StyleSheet.create({
 });
 
 /** Where the weight comes from: the scale over Bluetooth, or the server. */
-function BleBadge({ status, live }: { status: BleScaleStatus; live: boolean }) {
+function BleBadge({
+  status,
+  live,
+  error,
+}: {
+  status: BleScaleStatus;
+  live: boolean;
+  error: string | null;
+}) {
   const { colors } = useAppTheme();
-  if (status === 'unavailable') return null;
+  if (status === 'unavailable')
+    return (
+      <Text variant="labelSmall" style={{ color: colors.onSurfaceVariant, marginBottom: 4 }}>
+        Bluetooth not available in this build · via server
+      </Text>
+    );
   const label = live
     ? 'Live via Bluetooth'
     : status === 'scanning' || status === 'connecting'
@@ -422,7 +435,9 @@ function BleBadge({ status, live }: { status: BleScaleStatus; live: boolean }) {
         ? 'Bluetooth is off · via server'
         : status === 'denied'
           ? 'Bluetooth permission denied · via server'
-          : 'Via server';
+          : error
+            ? `Bluetooth failed (${error}) · via server`
+            : 'Scale not found over Bluetooth · via server';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
       <Icon

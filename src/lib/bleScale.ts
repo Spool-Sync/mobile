@@ -123,6 +123,8 @@ const RETRY_MS = 10_000;
 export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
   const [status, setStatus] = useState<BleScaleStatus>('scanning');
   const [reading, setReading] = useState<BleScaleReading | null>(null);
+  // Last failure, shown on screen so BLE problems are diagnosable on device.
+  const [error, setError] = useState<string | null>(null);
   const channelRef = useRef(channel);
   channelRef.current = channel;
 
@@ -140,6 +142,14 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
     let scanTimer: ReturnType<typeof setTimeout> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const wanted = scaleBleName(uniqueDeviceId);
+    // Devices already tried and found to be a different scale this round.
+    const rejected = new Set<string>();
+    let connecting = false;
+    const fail = (stage: string, e: unknown) => {
+      const msg = `${stage}: ${(e as { message?: string })?.message ?? String(e)}`;
+      console.warn(`[bleScale] ${msg}`);
+      setError(msg);
+    };
 
     const cleanupLink = () => {
       subs.forEach((s) => s.remove());
@@ -153,24 +163,31 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
     };
 
     const connect = async (found: Device) => {
+      connecting = true;
       setStatus('connecting');
+      let stage = 'connect';
       try {
         const d = await found.connect({ timeout: 10_000 });
+        stage = 'discover services';
         if (cancelled) {
           await d.cancelConnection().catch(() => {});
           return;
         }
         await d.discoverAllServicesAndCharacteristics();
-        // The name only carries a prefix — confirm the full id before trusting it.
+        // The name only carries a prefix (or was missing) — confirm the full id.
+        stage = 'read info';
         const info = await d.readCharacteristicForService(BLE_SCALE_SERVICE, BLE_SCALE_INFO);
         const parsed = info.value ? JSON.parse(decodeText(info.value)) : null;
         if (parsed?.deviceId !== uniqueDeviceId) {
+          rejected.add(found.id);
+          connecting = false;
           await d.cancelConnection().catch(() => {});
-          setStatus('not-found');
-          retryLater();
+          scan(); // keep looking for the right scale
           return;
         }
         device = d;
+        connecting = false;
+        setError(null);
         setStatus('connected');
         subs.push(
           d.onDisconnected(() => {
@@ -189,8 +206,11 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
             if (r && r.channel === channelRef.current) setReading(r);
           }),
         );
-      } catch {
+      } catch (e) {
+        connecting = false;
         if (!cancelled) {
+          fail(stage, e);
+          found.cancelConnection().catch(() => {});
           setStatus('not-found');
           retryLater();
         }
@@ -201,23 +221,31 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
       if (cancelled) return;
       setStatus('scanning');
       clearTimeout(scanTimer);
-      ble.startDeviceScan([BLE_SCALE_SERVICE], null, (err, d) => {
-        if (cancelled) return;
-        if (err) {
-          ble.stopDeviceScan();
-          setStatus('not-found');
-          retryLater();
+      // allowDuplicates: iOS often reports the advert before the scan response
+      // that carries the name, and without duplicates never reports it again.
+      void ble.startDeviceScan([BLE_SCALE_SERVICE], { allowDuplicates: true }, (err, d) => {
+        if (cancelled || connecting || !d) {
+          if (err && !cancelled) {
+            ble.stopDeviceScan();
+            fail('scan', err);
+            setStatus('not-found');
+            retryLater();
+          }
           return;
         }
-        if (d && (d.name === wanted || d.localName === wanted)) {
+        if (rejected.has(d.id)) return;
+        const name = d.localName ?? d.name;
+        // Our name, or no name yet: it advertises our service, so connect and
+        // check the info characteristic.
+        if (name === wanted || !name) {
           clearTimeout(scanTimer);
           ble.stopDeviceScan();
           void connect(d);
         }
-      });
+      }).catch((e) => fail('scan', e));
       scanTimer = setTimeout(() => {
         ble.stopDeviceScan();
-        if (!cancelled && !device) {
+        if (!cancelled && !device && !connecting) {
           setStatus('not-found');
           retryLater();
         }
@@ -251,5 +279,5 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
     };
   }, [uniqueDeviceId]);
 
-  return { status, reading };
+  return { status, reading, error };
 }
