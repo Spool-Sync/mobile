@@ -177,7 +177,13 @@ export function useBleScale(uniqueDeviceId: string | undefined, channel = 0) {
         // The name only carries a prefix (or was missing) — confirm the full id.
         stage = 'read info';
         const info = await d.readCharacteristicForService(BLE_SCALE_SERVICE, BLE_SCALE_INFO);
-        const parsed = info.value ? JSON.parse(decodeText(info.value)) : null;
+        const text = info.value ? decodeText(info.value) : '';
+        let parsed: { deviceId?: string } | null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          throw new Error(`info is not JSON (${text.length} bytes: ${JSON.stringify(text.slice(0, 40))})`);
+        }
         if (parsed?.deviceId !== uniqueDeviceId) {
           rejected.add(found.id);
           connecting = false;
